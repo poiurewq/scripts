@@ -10,7 +10,7 @@ CLK_FMT_RAW=0
 CLK_FMT_DONE_TAG_WIDTH=0
 CLK_TAB='	'
 CLK_LOG_VERSION_MARKER='#clk-v4'
-CLK_VERSION="1.1.1"
+CLK_VERSION="1.2.0"
 
 CLK_OS="$(uname)"
 case "$CLK_OS" in
@@ -83,6 +83,7 @@ Utilities:
                mm-dd and mm-dd HH:MM are interpreted as this year. Without a ±hhmm UTC offset,
                a timestamp is in the current local timezone. Timestamps in the future are rejected.
 <duration>   = <minutes> | Xh | Ym | XhYm | Xh Ym    (e.g., 90, 2h, 45m, 1h30m, 1h 30m)
+minus <duration> may be written -<duration> (e.g., -5, -1h30m).
 EOF
 
 
@@ -442,6 +443,11 @@ clk__validate_tag() {
     if printf '%s' "$tag" | grep -Eq '^[0-9]+$'; then
         clk__die 1 "Tag '$tag' cannot be purely numeric. Use a descriptive name."
     fi
+    case "$tag" in
+        -*)
+            clk__die 1 "Tag '$tag' cannot start with '-'."
+            ;;
+    esac
     if printf '%s' "$tag" | grep -Eq '[[:space:]]'; then
         clk__die 1 "Tag '$tag' cannot contain whitespace. Use dots for hierarchy (e.g., 'pm.bills')."
     fi
@@ -512,7 +518,7 @@ clk__validate_positive_int() {
 
 CLK_PARSED_DURATION_SECS=0
 clk__parse_duration() {
-    local input="$1"
+    local input="$1" shown="${2:-$1}"
     if printf '%s' "$input" | grep -Eq '^[0-9]+$'; then
         CLK_PARSED_DURATION_SECS=$(( input * 60 ))
         return 0
@@ -528,9 +534,21 @@ clk__parse_duration() {
     elif printf '%s' "$lower" | grep -Eq '^[0-9]+m$'; then
         mins="$(printf '%s' "$lower" | tr -d 'm')"
     else
-        clk__die 1 "Invalid duration '$input'. Expected: minutes (e.g. 90), Xh, Ym, or XhYm (e.g. 1h30m, 1h 30m)."
+        clk__die 1 "Invalid duration '$shown'. Expected: minutes (e.g. 90), Xh, Ym, or XhYm (e.g. 1h30m, 1h 30m)."
     fi
     CLK_PARSED_DURATION_SECS=$(( hours * 3600 + mins * 60 ))
+}
+
+CLK_MINUS_ARGC=0
+clk__consume_minus() {
+    if [ "$1" = "minus" ]; then
+        [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
+        clk__parse_duration "$2"
+        CLK_MINUS_ARGC=2
+    else
+        clk__parse_duration "${1#-}" "$1"
+        CLK_MINUS_ARGC=1
+    fi
 }
 
 
@@ -3248,13 +3266,11 @@ clk__run_view() {
                 if [ "$1" = "before" ]; then
                     shift
                     if [ $# -eq 0 ]; then
-                        clk__die 1 "Missing value after 'before'. Expected a timestamp or 'minus <duration>'."
+                        clk__die 1 "Missing value after 'before'. Expected a timestamp, 'minus <duration>' or '-<duration>'."
                     fi
-                    if [ "$1" = "minus" ]; then
-                        shift
-                        [ $# -ge 1 ] || clk__die 1 "Missing <duration> after 'before minus'."
-                        clk__parse_duration "$1"
-                        before_minus_val="$CLK_PARSED_DURATION_SECS"; shift
+                    if [ "$1" = "minus" ] || [ "${1#-}" != "$1" ]; then
+                        clk__consume_minus "$@"
+                        before_minus_val="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                         now_ep="$(clk__now_epoch)"
                         view_anchor_epoch=$(( now_ep - before_minus_val ))
                     else
@@ -3585,10 +3601,9 @@ in|i)
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3620,10 +3635,9 @@ in-focus|I)
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3649,16 +3663,15 @@ out|o)
     clk_subcmd="out"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "$1" != "at" ] && [ "$1" != "on" ] && [ "$1" != "+on" ]; then
+    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ] && [ "$1" != "on" ] && [ "$1" != "+on" ]; then
         clk_tag="$1"; shift
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3731,16 +3744,15 @@ pause|p)
     clk_subcmd="pause"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "$1" != "at" ]; then
+    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
         clk_tag="$1"; shift
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3760,16 +3772,15 @@ resume|r)
     clk_subcmd="resume"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "$1" != "at" ]; then
+    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
         clk_tag="$1"; shift
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3796,10 +3807,9 @@ resume-focus|R)
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3841,10 +3851,9 @@ switch)
                 [ $# -ge 2 ] || clk__die 1 "Missing <old-tag> after 'from'."
                 clk_from_tag="$2"; shift 2
                 ;;
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3907,10 +3916,9 @@ add|a)
 
         while [ $# -gt 0 ]; do
             case "$1" in
-                minus)
-                    [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                    clk__parse_duration "$2"
-                    clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+                minus|-[0-9]*)
+                    clk__consume_minus "$@"
+                    clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                     ;;
                 at)
                     [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
@@ -3955,17 +3963,16 @@ extend)
     clk_subcmd="extend"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "$1" != "at" ] && [ "$1" != "by" ]; then
+    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ] && [ "$1" != "by" ]; then
         clk_tag="$1"; shift
     fi
 
     clk_by_secs=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-                clk__parse_duration "$2"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift 2
+            minus|-[0-9]*)
+                clk__consume_minus "$@"
+                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
                 ;;
             at)
                 [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."

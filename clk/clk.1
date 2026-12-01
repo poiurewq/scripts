@@ -1,6 +1,6 @@
-.Dd November 13, 2026
+.Dd December 1, 2026
 .Dt CLK 1
-.Os "clk 1.1.1"
+.Os "clk 1.2.0"
 .Sh NAME
 .Nm clk
 .Nd clock in & out of work
@@ -156,6 +156,20 @@ or
 .Pq e.g. Ql 1h 30m .
 The suffix letters are case-insensitive.
 .Pp
+Wherever
+.Cm minus Ar duration
+is accepted
+.Pq including Cm before Cm minus Ar duration ,
+it may be shortened to
+.Sm off
+.Cm - Ar duration
+.Sm on
+.Po e.g.\&
+.Ql -5
+or
+.Ql -1h30m
+.Pc .
+.Pp
 User-facing output displays timestamps in a simplified form:
 seconds and the
 .Ql T
@@ -184,7 +198,8 @@ and may use
 .Ql .\&
 as a hierarchical separator
 .Pq e.g., Ql pm.bills .
-Tags must not be purely numeric.
+Tags must not be purely numeric or start with
+.Ql - .
 .Pp
 Optionally specify when the session started via
 .Cm minus Ar duration
@@ -720,6 +735,12 @@ and other commands that operate on an active session.
 .Ss Timestamps and descriptions
 Start a session that began 15 minutes ago, with a note:
 .Dl $ clk in dev minus 15 on fixing auth bug
+.Pp
+The same, with
+.Ql -15
+as shorthand for
+.Ql minus 15 :
+.Dl $ clk in dev -15 on fixing auth bug
 .Pp
 Clock out at a specific time:
 .Dl $ clk out at 17:30
