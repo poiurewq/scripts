@@ -5,12 +5,12 @@ set -u
 
 CLK_FMT='%Y-%m-%dT%H:%M:%S%z'
 CLK_LOCAL_FMT='%Y-%m-%dT%H:%M:%S'
-CLK_USER_FMT='yyyy-mm-ddTHH:MM:SS (or HH:MM, HH:MM:SS, mm-dd, mm-dd HH:MM, yyyy-mm-ddTHH:MM, yyyy-mm-dd HH:MM, yyyy-mm-dd, yyyy-mm-ddTHH:MM:SS±hhmm)'
+CLK_USER_FMT='yyyy-mm-ddTHH:MM:SS (or HH:MM, HH:MM:SS, mm-dd, mm-ddTHH:MM[:SS], yyyy-mm-ddTHH:MM, yyyy-mm-dd, yyyy-mm-ddTHH:MM:SS±hhmm; a space may replace the T; today or yesterday in place of yyyy-mm-dd)'
 CLK_FMT_RAW=0
 CLK_FMT_DONE_TAG_WIDTH=0
 CLK_TAB='	'
 CLK_LOG_VERSION_MARKER='#clk-v4'
-CLK_VERSION="1.2.0"
+CLK_VERSION="2.0.0"
 
 CLK_OS="$(uname)"
 case "$CLK_OS" in
@@ -30,36 +30,33 @@ read -r -d '' CLK_SYNOPSIS << 'EOF' || true
 clk [help]
 
 Core workflow:
-    in | i <tag> [minus <duration> | at <timestamp>] [on <description>]
-    in-focus | I <tag> [minus <duration> | at <timestamp>] [on <description>]
-    out | o [<tag>] [minus <duration> | at <timestamp>] [on <description> | +on <text>]
-    cancel | c [<tag>]
-    switch <new-tag> [from <old-tag>] [minus <duration> | at <timestamp>] [on <description> | did <description> | +did <text>]
-    pause | p [<tag>] [minus <duration> | at <timestamp>]
-    resume | r [<tag>] [minus <duration> | at <timestamp>]
-    resume-focus | R <tag> [minus <duration> | at <timestamp>]
-    unpause | up [<tag>]
+    in | i <tag> [<at>] [on <description>]
+    out | o [<sel>] [<at>] [on <description> | +on <text>]
+    switch <new-tag> [from <sel>] [<at>] [on <description>]
+    pause | p [<sel>] [<at>]
+    resume | r [<sel>] [<at>]
+    unpause | up [<sel>]
+    focus | f {<tag> | +<n>} [<at>] [on <description>]
 
 Record management:
-    add | a <tag> for <duration> [minus <duration> | at <timestamp>] [on <description>]
-    add | a <duration> [to <tag>]
-    add-break | ab <duration> [to <tag>]
-    extend [<tag>] [minus <duration> | at <timestamp> | by <duration>]
-    pop [-<n> | <n>]
-    reactivate | ra -<n>
+    add | a <tag> <duration> [until <when>] [on <description>]
+    add | a <tag> from <when> to <when> [on <description>]
+    break | b [<sel>] <duration>                          (= edit <sel> break +<duration>)
+    rm <sel>
+    reopen <sel>
+    retag <old> <new> | retag <old>. <new>.
 
 Editing:
     edit | e                                              (interactive)
-    edit | e (-<n> | <n>) {tag|pause|on|+on} <value>
-    edit | e (-<n> | <n>) {start} <timestamp> [--adjust end]
-    edit | e (-<n> | <n>) {end} <timestamp> [--adjust active|break|start]
-    edit | e (-<n> | <n>) {active|break} <duration> [--adjust ...]
-    edit | e (-<n> | <n>) delete
+    edit | e <sel> {tag|on|+on} <value>
+    edit | e <sel> pause {<when>|clear}
+    edit | e <sel> {start|end} {<when> | <duration> earlier | <duration> later} [keep <what>]
+    edit | e <sel> {active|break} {<duration> | +<duration> | -<duration>} [keep <what>]
 
 Viewing:
     status | s
-    last | l [<n>]
-    -<n> | <n>
+    history | h [<n>]
+    show [<sel>] | -<n> | +<n>
     log
     view | v <range> [<filter>]
     <range> [<filter>]
@@ -71,19 +68,33 @@ Utilities:
 <range>:
     all | today | yesterday
     {-<n> | this | last} <unit> [through ...]
-    past [<n>] <unit> [before <timestamp> | before minus <duration>]
-    from <timestamp> to <timestamp>
+    past [<n>] <unit> [before <when>]
+    from <when> to <when>
 
 <filter>:
-    [for <tag,tag.,...>] [by {day|week|month|session}]
+    [for <tag,tag.,...>] [by {day|week|month|quarter|session} | rollup]
 
-<unit>       = hour(s) | day(s) | week(s) | month(s) | year(s)
-<timestamp>  = HH:MM | HH:MM:SS | mm-dd | mm-dd HH:MM | yyyy-mm-dd | yyyy-mm-ddTHH:MM | yyyy-mm-dd HH:MM | yyyy-mm-ddTHH:MM:SS
+<sel>        = <tag> | +<n> | -<n>
+               +<n> is a running session as 'clk status' numbers it, -<n> the nth most
+               recent finished one (edit, break, rm, reopen, show, clk -<n>; elsewhere a leading -<n> is a time).
+               A tag names its running session (edit, break, rm, show: else its latest finished
+               one; reopen: its latest finished one). Omitted, the only running session is used;
+               rm and reopen always need one.
+<when>       = now | <timestamp> | -<duration>    (-<duration> = that long before now)
+<at>         = at <when> | -<duration>
+<what>       = start | end | length | active | break    (what stays fixed; length = end - start)
+               Defaults: start/end edits keep break (active changes); active edits keep start
+               (end moves); break edits keep length (active changes). A running session's end
+               is now: where it would move, the other of active/break changes instead.
+<unit>       = hour(s) | day(s) | week(s) | month(s) | quarter(s) | year(s)
+<timestamp>  = HH:MM | HH:MM:SS | mm-dd | mm-ddTHH:MM[:SS] | yyyy-mm-dd | yyyy-mm-ddTHH:MM | yyyy-mm-ddTHH:MM:SS
                | yyyy-mm-ddTHH:MM:SS±hhmm
-               mm-dd and mm-dd HH:MM are interpreted as this year. Without a ±hhmm UTC offset,
+               A space may replace the T (e.g. 2026-01-01 10:00:30).
+               today and yesterday stand in for yyyy-mm-dd (alone: midnight; e.g. yesterday 17:00).
+               mm-dd forms are interpreted as this year. Without a ±hhmm UTC offset,
                a timestamp is in the current local timezone. Timestamps in the future are rejected.
-<duration>   = <minutes> | Xh | Ym | XhYm | Xh Ym    (e.g., 90, 2h, 45m, 1h30m, 1h 30m)
-minus <duration> may be written -<duration> (e.g., -5, -1h30m).
+<duration>   = <minutes> | [Nd][Nh][Nm][Ns]    (units in that order, spaces allowed; 1d = 24h)
+               (e.g., 90, 2h, 45m, 1h30m, 1h 30m, 1d2h, 90s, 1h30m45s)
 EOF
 
 
@@ -220,6 +231,21 @@ clk__midnight_epoch() {
     printf '%s' "$result"
 }
 
+clk__yesterday_date() {
+    local result
+    case "$CLK_OS" in
+        Linux)
+            result="$(date -d "yesterday" +%Y-%m-%d 2>"$CLK_TMP_ERR")" \
+                || clk__die 4 "Failed to compute yesterday's date" "$(cat "$CLK_TMP_ERR")"
+            ;;
+        Darwin)
+            result="$(date -j -v-1d +%Y-%m-%d 2>"$CLK_TMP_ERR")" \
+                || clk__die 4 "Failed to compute yesterday's date" "$(cat "$CLK_TMP_ERR")"
+            ;;
+    esac
+    printf '%s' "$result"
+}
+
 clk__week_start_epoch() {
     local offset_weeks="${1:-0}"
     local today_midnight dow
@@ -250,6 +276,14 @@ clk__month_start_epoch() {
             ;;
     esac
     printf '%s' "$result"
+}
+
+clk__quarter_start_epoch() {
+    local offset_quarters="${1:-0}"
+    local month
+    month="$(date +%m)"
+    month="${month#0}"
+    clk__month_start_epoch "$(( offset_quarters * 3 - (month - 1) % 3 ))"
 }
 
 clk__hour_start_epoch() {
@@ -448,6 +482,9 @@ clk__validate_tag() {
             clk__die 1 "Tag '$tag' cannot start with '-'."
             ;;
     esac
+    if printf '%s' "$tag" | grep -Eq '^\+[0-9]+$'; then
+        clk__die 1 "Tag '$tag' cannot be '+' followed by digits: that names a running session."
+    fi
     if printf '%s' "$tag" | grep -Eq '[[:space:]]'; then
         clk__die 1 "Tag '$tag' cannot contain whitespace. Use dots for hierarchy (e.g., 'pm.bills')."
     fi
@@ -455,22 +492,23 @@ clk__validate_tag() {
 
 clk__normalize_timestamp() {
     local ts="$1"
+    case "$ts" in
+        today|today\ *|todayT*)             ts="$(date +%Y-%m-%d)${ts#today}" ;;
+        yesterday|yesterday\ *|yesterdayT*) ts="$(clk__yesterday_date)${ts#yesterday}" ;;
+    esac
+    if printf '%s' "$ts" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} '; then
+        ts="${ts%% *}T${ts#* }"
+    elif printf '%s' "$ts" | grep -Eq '^[0-9]{2}-[0-9]{2}[ T]'; then
+        ts="$(date +%Y)-${ts:0:5}T${ts:6}"
+    fi
     if printf '%s' "$ts" | grep -Eq '^[0-9]{2}:[0-9]{2}:[0-9]{2}$'; then
         printf '%s' "$(date +%Y-%m-%d)T${ts}"
     elif printf '%s' "$ts" | grep -Eq '^[0-9]{2}:[0-9]{2}$'; then
         printf '%s' "$(date +%Y-%m-%d)T${ts}:00"
-    elif printf '%s' "$ts" | grep -Eq '^[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'; then
-        local md="${ts%% *}"
-        local t="${ts##* }"
-        printf '%s' "$(date +%Y)-${md}T${t}:00"
     elif printf '%s' "$ts" | grep -Eq '^[0-9]{2}-[0-9]{2}$'; then
         printf '%s' "$(date +%Y)-${ts}T00:00:00"
     elif printf '%s' "$ts" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$'; then
         printf '%s' "${ts}:00"
-    elif printf '%s' "$ts" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'; then
-        local d="${ts%% *}"
-        local t="${ts##* }"
-        printf '%s' "${d}T${t}:00"
     elif printf '%s' "$ts" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
         printf '%s' "${ts}T00:00:00"
     else
@@ -484,8 +522,27 @@ clk__validate_timestamp() {
     if ! printf '%s' "$CLK_VALIDATED_TS" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{4})?$'; then
         clk__die 1 "Invalid timestamp '$1'. Expected format: ${CLK_USER_FMT}"
     fi
+    local _y=$(( 10#${CLK_VALIDATED_TS:0:4} )) _mo=$(( 10#${CLK_VALIDATED_TS:5:2} ))
+    local _d=$(( 10#${CLK_VALIDATED_TS:8:2} )) _mdays=31
+    case "$_mo" in
+        4|6|9|11) _mdays=30 ;;
+        2) if [ $(( _y % 4 )) -eq 0 ] && { [ $(( _y % 100 )) -ne 0 ] || [ $(( _y % 400 )) -eq 0 ]; }; then
+               _mdays=29
+           else
+               _mdays=28
+           fi ;;
+    esac
+    if [ "$_mo" -lt 1 ] || [ "$_mo" -gt 12 ] || [ "$_d" -lt 1 ] || [ "$_d" -gt "$_mdays" ] \
+        || [ $(( 10#${CLK_VALIDATED_TS:11:2} )) -gt 23 ] || [ $(( 10#${CLK_VALIDATED_TS:14:2} )) -gt 59 ] \
+        || [ $(( 10#${CLK_VALIDATED_TS:17:2} )) -gt 59 ]; then
+        clk__die 1 "Invalid timestamp '$1': no such date or time."
+    fi
+    if [ "${#CLK_VALIDATED_TS}" -gt 19 ] && { [ $(( 10#${CLK_VALIDATED_TS:20:2} )) -gt 14 ] \
+        || [ $(( 10#${CLK_VALIDATED_TS:22:2} )) -gt 59 ]; }; then
+        clk__die 1 "Invalid timestamp '$1': no such UTC offset."
+    fi
     local _ts_epoch _now_epoch
-    _ts_epoch="$(clk__to_epoch "$CLK_VALIDATED_TS")"
+    _ts_epoch="$(clk__to_epoch "$CLK_VALIDATED_TS")" || exit $?
     _now_epoch="$(date +%s)"
     if [ "$_ts_epoch" -gt "$_now_epoch" ]; then
         clk__die 1 "Timestamp '$1' is in the future."
@@ -497,9 +554,8 @@ CLK_TIMESTAMP_ARGC=0
 clk__consume_timestamp() {
     local _ts="$1"
     local _next="${2:-}"
-    if printf '%s' "$_next" | grep -Eq '^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$'; then
-        if printf '%s' "$_ts" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || \
-           printf '%s' "$_ts" | grep -Eq '^[0-9]{2}-[0-9]{2}$'; then
+    if printf '%s' "$_next" | grep -Eq '^[0-9]{2}:[0-9]{2}(:[0-9]{2}([+-][0-9]{4})?)?$'; then
+        if printf '%s' "$_ts" | grep -Eq '^([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}|today|yesterday)$'; then
             clk__validate_timestamp "$_ts $_next"
             CLK_TIMESTAMP_ARGC=2
             return
@@ -520,34 +576,52 @@ CLK_PARSED_DURATION_SECS=0
 clk__parse_duration() {
     local input="$1" shown="${2:-$1}"
     if printf '%s' "$input" | grep -Eq '^[0-9]+$'; then
-        CLK_PARSED_DURATION_SECS=$(( input * 60 ))
+        CLK_PARSED_DURATION_SECS=$(( 10#$input * 60 ))
         return 0
     fi
     local lower
-    lower="$(printf '%s' "$input" | tr 'HM' 'hm' | tr -d ' ')"
-    local hours=0 mins=0
-    if printf '%s' "$lower" | grep -Eq '^[0-9]+h[0-9]+m$'; then
-        hours="$(printf '%s' "$lower" | grep -o '^[0-9]*')"
-        mins="$(printf '%s' "$lower" | grep -o '[0-9]*m$' | tr -d 'm')"
-    elif printf '%s' "$lower" | grep -Eq '^[0-9]+h$'; then
-        hours="$(printf '%s' "$lower" | tr -d 'h')"
-    elif printf '%s' "$lower" | grep -Eq '^[0-9]+m$'; then
-        mins="$(printf '%s' "$lower" | tr -d 'm')"
-    else
-        clk__die 1 "Invalid duration '$shown'. Expected: minutes (e.g. 90), Xh, Ym, or XhYm (e.g. 1h30m, 1h 30m)."
+    lower="$(printf '%s' "$input" | tr 'DHMS' 'dhms' | tr -d ' ')"
+    if [ -z "$lower" ] || ! printf '%s' "$lower" | grep -Eq '^([0-9]+d)?([0-9]+h)?([0-9]+m)?([0-9]+s)?$'; then
+        clk__die 1 "Invalid duration '$shown'. Expected: minutes (e.g. 90), or d, h, m, s in that order (e.g. 1h30m, 1d2h, 90s, 1h 30m)."
     fi
-    CLK_PARSED_DURATION_SECS=$(( hours * 3600 + mins * 60 ))
+    local total=0 unit n
+    for unit in d:86400 h:3600 m:60 s:1; do
+        n="$(printf '%s' "$lower" | grep -o "[0-9]*${unit%%:*}" | tr -d 'dhms')"
+        [ -n "$n" ] && total=$(( total + 10#$n * ${unit#*:} ))
+    done
+    CLK_PARSED_DURATION_SECS="$total"
 }
 
-CLK_MINUS_ARGC=0
-clk__consume_minus() {
-    if [ "$1" = "minus" ]; then
-        [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'minus'."
-        clk__parse_duration "$2"
-        CLK_MINUS_ARGC=2
+
+CLK_WHEN_AT=""
+CLK_WHEN_MINUS=""
+CLK_WHEN_ARGC=0
+clk__consume_when() {
+    CLK_WHEN_AT=""
+    CLK_WHEN_MINUS=""
+    CLK_WHEN_ARGC=1
+    case "$1" in
+        now) ;;
+        -*)
+            clk__parse_duration "${1#-}" "$1"
+            CLK_WHEN_MINUS="$CLK_PARSED_DURATION_SECS"
+            ;;
+        *)
+            clk__consume_timestamp "$1" "${2:-}"
+            CLK_WHEN_AT="$CLK_VALIDATED_TS"
+            CLK_WHEN_ARGC="$CLK_TIMESTAMP_ARGC"
+            ;;
+    esac
+}
+
+clk__consume_time_slot() {
+    if [ "$1" = "at" ]; then
+        [ $# -ge 2 ] || clk__die 1 "Missing <when> after 'at'. Expected 'now', a timestamp, or -<duration>."
+        shift
+        clk__consume_when "$@"
+        CLK_WHEN_ARGC=$(( CLK_WHEN_ARGC + 1 ))
     else
-        clk__parse_duration "${1#-}" "$1"
-        CLK_MINUS_ARGC=1
+        clk__consume_when "$@"
     fi
 }
 
@@ -591,12 +665,16 @@ clk__insert_before_active() {
 }
 
 clk__tag_matches() {
-    local tag="$1" filter="$2"
-    if ! printf '%s' "$filter" | grep -qF ','; then
-        [ "$tag" = "$filter" ]
-        return $?
-    fi
-    printf '%s' "$filter" | tr ',' '\n' | grep -qxF "$tag"
+    local tag="$1" rest="$2," f
+    while [ -n "$rest" ]; do
+        f="${rest%%,*}"
+        rest="${rest#*,}"
+        case "$f" in
+            *.) case "$tag" in "${f%.}"|"$f"*) return 0 ;; esac ;;
+            *)  [ "$tag" = "$f" ] && return 0 ;;
+        esac
+    done
+    return 1
 }
 
 clk__find_active() {
@@ -657,6 +735,66 @@ clk__require_active_tag() {
   ${CLK_F4}  (started at $(clk__fmt_ts_display "$CLK_F2"))"
     done <<< "$lines"
     clk__die 1 "$msg"
+}
+
+
+clk__sel_bare_n_check() {
+    if printf '%s' "$1" | grep -Eq '^[0-9]+$'; then
+        clk__die 1 "'$1' is not a session selector. A running session is written '+$1', a finished one '-$1'."
+    fi
+}
+
+CLK_SEL_TAG=""
+clk__sel_running_tag() {
+    local sel="$1" verb="$2"
+    CLK_SEL_TAG="$sel"
+    case "$sel" in
+        -[0-9]*)
+            clk__die 1 "'$sel' names a finished session; 'clk $verb' acts on a running one (a tag or +N)."
+            ;;
+        +[0-9]*)
+            local n="${sel#+}" lines total
+            clk__validate_positive_int "$n" "+<n>"
+            lines="$(clk__find_active)" || clk__die 5 "No active sessions."
+            total="$(printf '%s\n' "$lines" | wc -l | tr -d ' ')"
+            if [ "$n" -lt 1 ] || [ "$n" -gt "$total" ]; then
+                clk__die 1 "Index +${n} out of range. Only ${total} active session(s)."
+            fi
+            clk__read_line "$(clk__get_line "$(printf '%s\n' "$lines" | sed -n "${n}p")")"
+            CLK_SEL_TAG="$CLK_F4"
+            ;;
+        *)
+            clk__sel_bare_n_check "$sel"
+            ;;
+    esac
+}
+
+CLK_SEL_INDEX=""
+clk__sel_index() {
+    local sel="$1"
+    case "$sel" in
+        -[0-9]*|+[0-9]*)
+            clk__validate_positive_int "${sel#[+-]}" "<n> in '$sel'"
+            [ "${sel#[+-]}" -ge 1 ] || clk__die 1 "Index '$sel' out of range."
+            case "$sel" in
+                +*) CLK_SEL_INDEX="${sel#+}" ;;
+                *)  CLK_SEL_INDEX="$sel" ;;
+            esac
+            return 0
+            ;;
+        -*)
+            clk__die 1 "Invalid selector '$sel'. Expected a tag, +<n> (running) or -<n> (finished)."
+            ;;
+    esac
+    clk__sel_bare_n_check "$sel"
+    CLK_SEL_INDEX="$(awk -F'\t' -v t="$sel" '
+        $1=="active" { a++; if ($4==t) ai=a }
+        $1=="done"   { d++; if ($4==t) di=d }
+        END {
+            if (ai) print ai
+            else if (di) print "-" (d - di + 1)
+        }' "$CLK_LOG")"
+    [ -n "$CLK_SEL_INDEX" ] || clk__die 5 "No session for tag '$sel'."
 }
 
 clk__get_line() {
@@ -930,7 +1068,7 @@ clk__show_active_at() {
     total_active="$(printf '%s\n' "$active_lines" | wc -l | tr -d ' ')"
 
     if [ "$abs_n" -gt "$total_active" ]; then
-        clk__die 1 "Index ${abs_n} out of range. Only ${total_active} active session(s)."
+        clk__die 1 "Index +${abs_n} out of range. Only ${total_active} active session(s)."
     fi
 
     local lineno
@@ -946,7 +1084,7 @@ clk__show_active_at() {
     printf "+%d  %s  %s\n" "$abs_n" "$this_tag" "$this_rest"
 }
 
-clk_do_last() {
+clk_do_history() {
     local n="${1:-1}"
 
     local done_lines
@@ -1164,12 +1302,18 @@ clk_do_unpause() {
     printf '\nPause cancelled for session in\n  %s\n  (was paused since %s)\n  No break time was added.\n\n' "$active_tag" "$(clk__fmt_ts_display "$paused_ts")"
 }
 
-clk_do_resume_focus() {
-    local tag="$1" minus_val="$2" at_ts="$3"
-
-    if [ -z "$tag" ]; then
-        clk__die 1 "Missing <tag>. Usage: 'clk resume-focus <tag>'."
+clk_do_focus() {
+    local tag="$1" at_ts="$2" minus_val="$3" description="$4"
+    if clk__find_active "$tag" >/dev/null 2>&1; then
+        [ -z "$description" ] || clk__die 1 "'on' only applies when 'clk focus' starts a new session; '$tag' is already running. Use 'clk edit $tag on ...'."
+        clk__focus_resume "$tag" "$minus_val" "$at_ts"
+    else
+        clk__focus_start "$tag" "$at_ts" "$minus_val" "$description"
     fi
+}
+
+clk__focus_resume() {
+    local tag="$1" minus_val="$2" at_ts="$3"
 
     clk__require_active_tag "$tag"
     local focus_line="$CLK_ACTIVE_LINE"
@@ -1275,7 +1419,7 @@ ${lineno}"
     printf '\n'
 }
 
-clk_do_in_focus() {
+clk__focus_start() {
     local tag="$1" at_ts="$2" minus_val="$3" description="$4"
 
     clk__validate_tag "$tag"
@@ -1346,8 +1490,6 @@ ${lineno}"
 
 clk_do_switch() {
     local new_tag="$1" from_tag="$2" at_ts="$3" minus_val="$4" new_desc="$5"
-    local did_desc="${6:-}"
-    local did_mode="${7:-}"
 
     clk__validate_tag "$new_tag"
 
@@ -1364,24 +1506,28 @@ clk_do_switch() {
 
     clk__save_undo
 
-    clk_do_out "$old_tag" "$at_ts" "$minus_val" "$did_desc" "skip_undo" "$did_mode"
+    clk_do_out "$old_tag" "$at_ts" "$minus_val" "" "skip_undo"
 
     clk_do_in "$new_tag" "$at_ts" "$minus_val" "$new_desc" "skip_undo"
 }
 
 clk_do_add_session() {
-    local tag="$1" for_secs="$2" at_ts="$3" minus_val="$4" description="$5"
+    local tag="$1" start_ts="$2" end_ts="$3" for_secs="$4" description="$5"
 
     clk__validate_tag "$tag"
 
-    local end_ts
-    end_ts="$(clk__resolve_time "$at_ts" "$minus_val")"
-
-    local end_epoch start_epoch length_secs start_ts
+    local end_epoch start_epoch length_secs
     end_epoch="$(clk__to_epoch "$end_ts")"
-    length_secs="$for_secs"
-    start_epoch=$(( end_epoch - length_secs ))
-    start_ts="$(clk__from_epoch "$start_epoch")"
+    if [ -n "$start_ts" ]; then
+        start_epoch="$(clk__to_epoch "$start_ts")"
+        [ "$start_epoch" -lt "$end_epoch" ] || \
+            clk__die 1 "Start $(clk__fmt_ts_display "$start_ts") must be before end $(clk__fmt_ts_display "$end_ts")."
+        length_secs=$(( end_epoch - start_epoch ))
+    else
+        length_secs="$for_secs"
+        start_epoch=$(( end_epoch - length_secs ))
+        start_ts="$(clk__from_epoch "$start_epoch")"
+    fi
 
     clk__save_undo
 
@@ -1397,189 +1543,38 @@ clk_do_add_session() {
     printf '\n'
 }
 
-clk_do_add_time() {
-    local add_secs="$1" tag="$2"
-
-    clk__require_active_tag "$tag"
-    local active_line="$CLK_ACTIVE_LINE"
-    local active_tag="$CLK_ACTIVE_TAG"
-
-    local line_content
-    line_content="$(clk__get_line "$active_line")"
-    clk__read_line "$line_content"
-
-    local old_start_ts="$CLK_F2"
-    local break_secs="${CLK_F6:-0}"
-    local paused_at="$CLK_F7"
-    local description="$CLK_F8"
-
-    local old_start_epoch new_start_epoch new_start_ts
-    old_start_epoch="$(clk__to_epoch "$old_start_ts")"
-    new_start_epoch=$(( old_start_epoch - add_secs ))
-    new_start_ts="$(clk__from_epoch "$new_start_epoch")"
-
-    clk__save_undo
-
-    local new_record="active${CLK_TAB}${new_start_ts}${CLK_TAB}${CLK_TAB}${active_tag}${CLK_TAB}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
-    clk__replace_line "$active_line" "$new_record"
-
-    local add_str
-    add_str="$(clk__fmt_duration "$add_secs")"
-    printf '\nAdded %s to session in\n  %s\n  %s → %s\n\n' \
-        "$add_str" "$active_tag" "$(clk__fmt_ts_display "$old_start_ts")" "$(clk__fmt_ts_display "$new_start_ts")"
-}
-
-clk_do_add_break() {
-    local add_secs="$1" tag="$2"
-
-    clk__require_active_tag "$tag"
-    local active_line="$CLK_ACTIVE_LINE"
-    local active_tag="$CLK_ACTIVE_TAG"
-
-    local line_content
-    line_content="$(clk__get_line "$active_line")"
-    clk__read_line "$line_content"
-
-    local start_ts="$CLK_F2"
-    local break_secs="${CLK_F6:-0}"
-    local paused_at="$CLK_F7"
-    local description="$CLK_F8"
-
-    if [ -n "$paused_at" ]; then
-        local worked_secs
-        worked_secs=$(( paused_at - $(clk__to_epoch "$start_ts") - break_secs ))
-        [ "$worked_secs" -ge 0 ] || worked_secs=0
-        if [ "$add_secs" -gt "$worked_secs" ]; then
-            clk__die 1 "Cannot add $(clk__fmt_duration "$add_secs") break: only $(clk__fmt_duration "$worked_secs") worked before the pause."
-        fi
-    fi
-
-    local new_break_secs=$(( break_secs + add_secs ))
-
-    clk__save_undo
-
-    local new_record="active${CLK_TAB}${start_ts}${CLK_TAB}${CLK_TAB}${active_tag}${CLK_TAB}${CLK_TAB}${new_break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
-    clk__replace_line "$active_line" "$new_record"
-
-    local add_str total_str
-    add_str="$(clk__fmt_duration "$add_secs")"
-    total_str="$(clk__fmt_duration "$new_break_secs")"
-    printf '\nAdded %s break to session in\n  %s\n  Total break so far: %s\n\n' \
-        "$add_str" "$active_tag" "$total_str"
-}
-
-clk_do_extend() {
-    local tag="$1" at_ts="$2" minus_val="$3" by_val="$4"
-
-    local last_done_lineno
-    if [ -n "$tag" ]; then
-        if clk__find_active "$tag" >/dev/null 2>&1; then
-            clk__die 1 "Session '$tag' is currently active. Clock out first before extending."
-        fi
-        last_done_lineno="$(awk -F'\t' -v t="$tag" '$1=="done" && $4==t {lineno=NR} END {print lineno}' "$CLK_LOG")"
-        if [ -z "$last_done_lineno" ]; then
-            clk__die 5 "No completed records for tag '$tag'."
-        fi
-    else
-        last_done_lineno="$(awk -F'\t' '$1=="done" {lineno=NR} END {print lineno}' "$CLK_LOG")"
-        if [ -z "$last_done_lineno" ]; then
-            clk__die 5 "No completed records to extend."
-        fi
-    fi
-
-    local line_content
-    line_content="$(clk__get_line "$last_done_lineno")"
-    clk__read_line "$line_content"
-
-    local tag="$CLK_F4"
-    local old_end_ts="$CLK_F3"
-    local start_ts="$CLK_F2"
-    local old_length_secs="$CLK_F5"
-    local break_secs="${CLK_F6:-0}"
-    local description="$CLK_F8"
-
-    local old_end_epoch
-    old_end_epoch="$(clk__to_epoch "$old_end_ts")"
-
-    local new_end_ts new_end_epoch
-    if [ -n "$by_val" ]; then
-        new_end_epoch=$(( old_end_epoch + by_val ))
-        new_end_ts="$(clk__from_epoch "$new_end_epoch")"
-    else
-        new_end_ts="$(clk__resolve_time "$at_ts" "$minus_val")"
-        new_end_epoch="$(clk__to_epoch "$new_end_ts")"
-        if [ "$new_end_epoch" -lt "$old_end_epoch" ]; then
-            clk__die 1 "New end time $(clk__fmt_ts_display "$new_end_ts") is before old end time $(clk__fmt_ts_display "$old_end_ts"). Cannot shrink a session with extend."
-        fi
-    fi
-
-    local extension_secs=$(( new_end_epoch - old_end_epoch ))
-    local new_length_secs=$(( old_length_secs + extension_secs ))
-
-    clk__save_undo
-
-    local new_record="done${CLK_TAB}${start_ts}${CLK_TAB}${new_end_ts}${CLK_TAB}${tag}${CLK_TAB}${new_length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${CLK_TAB}${description}"
-    clk__replace_line "$last_done_lineno" "$new_record"
-
-    local ext_str total_str
-    ext_str="$(clk__fmt_duration "$extension_secs")"
-    total_str="$(clk__fmt_duration "$new_length_secs")"
-    printf '\nExtended session in\n  %s\n  by %s (new total: %s)\n  new end: %s\n\n' \
-        "$tag" "$ext_str" "$total_str" "$(clk__fmt_ts_display "$new_end_ts")"
-}
-
-clk_do_cancel() {
-    local tag="${1:-}"
-    clk__require_active_tag "$tag"
-    local line_content formatted
-    line_content="$(clk__get_line "$CLK_ACTIVE_LINE")"
-    formatted="$(clk__fmt_record "$line_content")"
-    clk__save_undo
-    clk__delete_line "$CLK_ACTIVE_LINE"
-    printf '\nCancelled session:\n  %s\n\n' "$formatted"
-}
-
-clk_do_remove() {
-    local signed_n="${1:-}"
+clk_do_rm() {
+    local signed_n="$1"
     local lineno line_content formatted
 
-    if [ -n "$signed_n" ]; then
-        case "$signed_n" in
-        -*)
-            local abs_n="${signed_n#-}"
-            local done_lines total_done
-            done_lines="$(awk -F'\t' '$1=="done" {print NR}' "$CLK_LOG")"
-            if [ -z "$done_lines" ]; then
-                clk__die 5 "No completed records in log."
-            fi
-            total_done="$(printf '%s\n' "$done_lines" | wc -l | tr -d ' ')"
-            if [ "$abs_n" -gt "$total_done" ]; then
-                clk__die 1 "Index -${abs_n} out of range. Only ${total_done} completed record(s) in log."
-            fi
-            lineno="$(printf '%s\n' "$done_lines" | tail -n "${abs_n}" | head -n 1)"
-            ;;
-        *)
-            local abs_n="$signed_n"
-            local active_lines total_active
-            active_lines="$(awk -F'\t' '$1=="active" {print NR}' "$CLK_LOG")"
-            if [ -z "$active_lines" ]; then
-                clk__die 5 "No active sessions."
-            fi
-            total_active="$(printf '%s\n' "$active_lines" | wc -l | tr -d ' ')"
-            if [ "$abs_n" -gt "$total_active" ]; then
-                clk__die 1 "Index ${abs_n} out of range. Only ${total_active} active session(s)."
-            fi
-            lineno="$(printf '%s\n' "$active_lines" | head -n "${abs_n}" | tail -n 1)"
-            ;;
-        esac
-    else
-        local total
-        total="$(clk__record_count)"
-        if [ "$total" -eq 0 ]; then
-            clk__die 5 "No records to remove. Log is empty."
+    case "$signed_n" in
+    -*)
+        local abs_n="${signed_n#-}"
+        local done_lines total_done
+        done_lines="$(awk -F'\t' '$1=="done" {print NR}' "$CLK_LOG")"
+        if [ -z "$done_lines" ]; then
+            clk__die 5 "No completed records in log."
         fi
-        lineno="$(awk '/^[^#]/ && NF>0 {lineno=NR} END {print lineno}' "$CLK_LOG")"
-    fi
+        total_done="$(printf '%s\n' "$done_lines" | wc -l | tr -d ' ')"
+        if [ "$abs_n" -gt "$total_done" ]; then
+            clk__die 1 "Index -${abs_n} out of range. Only ${total_done} completed record(s) in log."
+        fi
+        lineno="$(printf '%s\n' "$done_lines" | tail -n "${abs_n}" | head -n 1)"
+        ;;
+    *)
+        local abs_n="$signed_n"
+        local active_lines total_active
+        active_lines="$(awk -F'\t' '$1=="active" {print NR}' "$CLK_LOG")"
+        if [ -z "$active_lines" ]; then
+            clk__die 5 "No active sessions."
+        fi
+        total_active="$(printf '%s\n' "$active_lines" | wc -l | tr -d ' ')"
+        if [ "$abs_n" -gt "$total_active" ]; then
+            clk__die 1 "Index +${abs_n} out of range. Only ${total_active} active session(s)."
+        fi
+        lineno="$(printf '%s\n' "$active_lines" | head -n "${abs_n}" | tail -n 1)"
+        ;;
+    esac
 
     line_content="$(clk__get_line "$lineno")"
     formatted="$(clk__fmt_record "$line_content")"
@@ -1590,9 +1585,8 @@ clk_do_remove() {
     printf '\nRemoved record:\n  %s\n\n' "$formatted"
 }
 
-clk_do_reactivate() {
-    local signed_n="$1"
-    local abs_n="${signed_n#-}"
+clk_do_reopen() {
+    local abs_n="$1"
 
     local done_lines total_done lineno
     done_lines="$(awk -F'\t' '$1=="done" {print NR}' "$CLK_LOG")"
@@ -1610,23 +1604,113 @@ clk_do_reactivate() {
     clk__read_line "$line_content"
 
     local start_ts="$CLK_F2"
+    local end_ts="$CLK_F3"
     local tag="$CLK_F4"
-    local break_secs="$CLK_F6"
+    local break_secs="${CLK_F6:-0}"
     local description="$CLK_F8"
 
     if clk__find_active "$tag" >/dev/null 2>&1; then
         clk__die 5 "Tag '$tag' already has an active session. Clock out first with 'clk out $tag'."
     fi
 
-    local new_record="active${CLK_TAB}${start_ts}${CLK_TAB}${CLK_TAB}${tag}${CLK_TAB}${CLK_TAB}${break_secs}${CLK_TAB}${CLK_TAB}${description}"
+    local gap_secs=$(( $(clk__now_epoch) - $(clk__to_epoch "$end_ts") ))
+    [ "$gap_secs" -ge 0 ] || gap_secs=0
+
+    local new_record="active${CLK_TAB}${start_ts}${CLK_TAB}${CLK_TAB}${tag}${CLK_TAB}${CLK_TAB}$(( break_secs + gap_secs ))${CLK_TAB}${CLK_TAB}${description}"
 
     clk__save_undo
     clk__delete_line "$lineno"
     clk__append_line "$new_record"
 
-    printf '\nReactivated session in\n  %s\n  started at %s\n\n' "$tag" "$(clk__fmt_ts_display "$start_ts")"
+    printf '\nReopened session in\n  %s\n  started at %s\n' "$tag" "$(clk__fmt_ts_display "$start_ts")"
+    if [ "$gap_secs" -ge 60 ]; then
+        local gap_str
+        gap_str="$(clk__fmt_duration "$gap_secs")"
+        printf '  The %s since it ended counts as break. To count it as worked:\n    clk edit %s active +%s\n' \
+            "$gap_str" "$tag" "$(printf '%s' "$gap_str" | tr -d ' ')"
+    fi
+    printf '\n'
 }
 
+clk_do_retag() {
+    local old="$1" new="$2" family=0
+    case "$old" in *.) family=1 ;; esac
+    case "$new" in
+        *.) [ "$family" -eq 1 ] || clk__die 1 "Use a trailing dot on both tags to move a family: 'clk retag <old>. <new>.'" ;;
+        *)  [ "$family" -eq 0 ] || clk__die 1 "Use a trailing dot on both tags to move a family: 'clk retag <old>. <new>.'" ;;
+    esac
+    if [ "$family" -eq 1 ]; then
+        old="${old%.}"; new="${new%.}"
+    fi
+    clk__validate_tag "$old"
+    clk__validate_tag "$new"
+    [ "$old" != "$new" ] || clk__die 1 "Old and new tag are the same."
+
+    local map_fn='
+    function map(t) {
+        if (t == o) return n
+        if (fam && substr(t, 1, length(o) + 1) == o ".") return n substr(t, length(o) + 1)
+        return ""
+    }'
+    local report
+    report="$(awk -F'\t' -v o="$old" -v n="$new" -v fam="$family" "$map_fn"'
+    /^#/ || NF == 0 { next }
+    {
+        m = map($4)
+        if (m == "") { kept[$4] = 1; if ($1 == "active") act[$4]++; next }
+        moved++
+        if ($1 == "active") { mact++; act[m]++ }
+        if (!(($4, m) in seen)) { seen[$4, m] = 1; print "pair\t" $4 "\t" m }
+    }
+    END {
+        printf "moved\t%d\t%d\n", moved, mact
+        for (t in act) if (act[t] > 1) print "clash\t" t
+        for (t in kept) if (t == n || (fam && substr(t, 1, length(n) + 1) == n ".")) print "merge\t" t
+    }' "$CLK_LOG")"
+
+    local moved active
+    moved="$(printf '%s\n' "$report" | awk -F'\t' '$1=="moved" {print $2}')"
+    active="$(printf '%s\n' "$report" | awk -F'\t' '$1=="moved" {print $3}')"
+    if [ "$moved" -eq 0 ]; then
+        if [ "$family" -eq 1 ]; then
+            clk__die 5 "No sessions tagged '$old' or '$old.*'."
+        fi
+        clk__die 5 "No sessions tagged '$old'."
+    fi
+
+    local clashes merges
+    clashes="$(printf '%s\n' "$report" | awk -F'\t' '$1=="clash" {print $2}' | sort)"
+    merges="$(printf '%s\n' "$report" | awk -F'\t' '$1=="merge" {print $2}' | sort)"
+    if [ -n "$clashes" ]; then
+        clk__die 5 "Cannot retag: it would leave two active sessions tagged $(printf '%s' "$clashes" | tr '\n' ' ' | sed 's/ /, /g'). Clock one out first."
+    fi
+
+    clk__save_undo
+    awk -F'\t' -v OFS='\t' -v o="$old" -v n="$new" -v fam="$family" "$map_fn"'
+    /^#/ || NF == 0 { print; next }
+    { m = map($4); if (m != "") $4 = m; print }' \
+        "$CLK_LOG" > "$CLK_LOG_TMP" || clk__die 2 "Failed to retag log."
+    mv "$CLK_LOG_TMP" "$CLK_LOG" || clk__die 2 "Failed to update log file."
+
+    local noun="sessions"
+    [ "$moved" -eq 1 ] && noun="session"
+    printf '\nRetagged %s %s' "$moved" "$noun"
+    [ "$active" -gt 0 ] && printf ' (%s active)' "$active"
+    printf '\n'
+    printf '%s\n' "$report" | awk -F'\t' '$1=="pair" {print "  " $2 " → " $3}' | sort
+    if [ -n "$merges" ]; then
+        local merge_list
+        merge_list="$(printf '%s' "$merges" | tr '\n' ' ' | sed 's/ /, /g')"
+        if [ "$family" -eq 1 ]; then
+            printf '\nMerged into existing family %s.: %s\n' "$new" "$merge_list"
+            printf "Their own sessions now share the family, so retagging back would move them too.\n'clk undo' reverts this retag.\n"
+        else
+            printf '\nMerged into existing tag(s): %s\n' "$merge_list"
+            printf "Their own sessions now share the tag, so retagging back would move them too.\n'clk undo' reverts this retag.\n"
+        fi
+    fi
+    printf '\n'
+}
 
 CLK_TUI_SAVED_STTY=""
 
@@ -1874,61 +1958,40 @@ clk__tui_prompt() {
 CLK_TUI_ADJUST=""
 
 clk__tui_adjust_menu() {
-    local field="$1" status="$2"
+    local field="$1" status="$2" key
 
     case "$field" in
-        start)
-            printf '  Adjust: shift [e]nd too (preserve duration), or [k]eep end fixed (recalculate duration)? ' >/dev/tty
-            local key
-            key="$(clk__tui_read_key)"
-            printf '\n' >/dev/tty
-            case "$key" in
-                e) CLK_TUI_ADJUST="end" ;;
-                k) CLK_TUI_ADJUST="" ;;
-                *) return 1 ;;
-            esac
-            ;;
-        end)
-            printf '  Adjust: [a]ctive time, [b]reak time, or shift [s]tart too (preserve duration)? ' >/dev/tty
-            local key
-            key="$(clk__tui_read_key)"
-            printf '\n' >/dev/tty
-            case "$key" in
-                a) CLK_TUI_ADJUST="active" ;;
-                b) CLK_TUI_ADJUST="break" ;;
-                s) CLK_TUI_ADJUST="start" ;;
-                *) return 1 ;;
-            esac
-            ;;
-        active)
+        start|end)
+            local other="end"
+            [ "$field" = "end" ] && other="start"
             if [ "$status" = "done" ]; then
-                printf '  Adjust: push [s]tart, push [e]nd, or adjust [b]reak? ' >/dev/tty
+                printf '  Then change [a]ctive time, [b]reak time, or move %s too (keep length) [m]? ' "$other" >/dev/tty
             else
-                printf '  Adjust: push [s]tart or adjust [b]reak? ' >/dev/tty
+                printf '  Then change [a]ctive time or [b]reak time? ' >/dev/tty
             fi
-            local key
             key="$(clk__tui_read_key)"
             printf '\n' >/dev/tty
             case "$key" in
-                s) CLK_TUI_ADJUST="start" ;;
-                e) [ "$status" = "done" ] && CLK_TUI_ADJUST="end" || return 1 ;;
-                b) CLK_TUI_ADJUST="break" ;;
+                a) CLK_TUI_ADJUST="break" ;;
+                b) CLK_TUI_ADJUST="active" ;;
+                m) [ "$status" = "done" ] && CLK_TUI_ADJUST="length" || return 1 ;;
                 *) return 1 ;;
             esac
             ;;
-        break)
+        active|break)
+            local other="break"
+            [ "$field" = "break" ] && other="active"
             if [ "$status" = "done" ]; then
-                printf '  Adjust: push [s]tart, push [e]nd, or adjust [a]ctive? ' >/dev/tty
+                printf '  Then move [e]nd, move [s]tart, or change %s [o]? ' "$other" >/dev/tty
             else
-                printf '  Adjust: push [s]tart or adjust [a]ctive? ' >/dev/tty
+                printf '  Then move [s]tart or change %s [o]? ' "$other" >/dev/tty
             fi
-            local key
             key="$(clk__tui_read_key)"
             printf '\n' >/dev/tty
             case "$key" in
-                s) CLK_TUI_ADJUST="start" ;;
-                e) [ "$status" = "done" ] && CLK_TUI_ADJUST="end" || return 1 ;;
-                a) CLK_TUI_ADJUST="active" ;;
+                e) [ "$status" = "done" ] && CLK_TUI_ADJUST="start" || return 1 ;;
+                s) CLK_TUI_ADJUST="end" ;;
+                o) CLK_TUI_ADJUST="length" ;;
                 *) return 1 ;;
             esac
             ;;
@@ -1938,7 +2001,7 @@ clk__tui_adjust_menu() {
 
 clk_do_edit_interactive() {
     if ! [ -t 0 ] || ! [ -t 1 ]; then
-        clk__die 1 "Interactive edit requires a terminal. Use 'clk edit <n> <field> <value>' for non-interactive editing."
+        clk__die 1 "Interactive edit requires a terminal. Use 'clk edit <sel> <field> <value>' for non-interactive editing."
     fi
 
     clk__tui_gather_rows
@@ -2002,7 +2065,7 @@ clk_do_edit_interactive() {
                         printf '\n' >/dev/tty
                         if [ "$confirm" = "y" ] || [ "$confirm" = "Y" ]; then
                             stty "$CLK_TUI_SAVED_STTY" 2>/dev/null
-                            clk_do_edit "$signed_n" "delete" "" ""
+                            clk_do_rm "$signed_n"
                             stty -echo -icanon 2>/dev/null
                             clk__tui_gather_rows
                             if [ "$CLK_TUI_ROW_COUNT" -eq 0 ]; then
@@ -2026,10 +2089,10 @@ clk_do_edit_interactive() {
                         local prompt_label
                         case "$edit_field" in
                             tag)   prompt_label="New tag: " ;;
-                            start) prompt_label="New start (HH:MM or yyyy-mm-ddTHH:MM): " ;;
-                            end)   prompt_label="New end (HH:MM or yyyy-mm-ddTHH:MM): " ;;
-                            active) prompt_label="New active time (e.g. 90, 1h30m, 1h 30m): " ;;
-                            break) prompt_label="New break time (e.g. 15, 1h): " ;;
+                            start) prompt_label="New start (HH:MM, yyyy-mm-ddTHH:MM, or e.g. '15 earlier'): " ;;
+                            end)   prompt_label="New end (HH:MM, yyyy-mm-ddTHH:MM, or e.g. '15 later'): " ;;
+                            active) prompt_label="New active time (e.g. 90, 1h30m, +15, -15): " ;;
+                            break) prompt_label="New break time (e.g. 15, 1h, +15, -15): " ;;
                             on)    prompt_label="New description: " ;;
                             +on)
                                 printf '\n  Current: %s\n' "${rec_desc:-(none)}" >/dev/tty
@@ -2087,7 +2150,7 @@ clk_do_edit_interactive() {
 }
 
 clk_do_edit() {
-    local signed_n="$1" field="$2" value="$3" adjust_mode="${4:-}"
+    local signed_n="$1" field="$2" value="$3" keep="${4:-}"
 
     local is_negative=0 abs_n
     if printf '%s' "$signed_n" | grep -Eq '^-[0-9]+$'; then
@@ -2117,7 +2180,7 @@ clk_do_edit() {
         fi
         total_active="$(printf '%s\n' "$active_lines" | wc -l | tr -d ' ')"
         if [ "$abs_n" -gt "$total_active" ]; then
-            clk__die 1 "Index ${abs_n} out of range. Only ${total_active} active session(s) in log."
+            clk__die 1 "Index +${abs_n} out of range. Only ${total_active} active session(s) in log."
         fi
         lineno="$(printf '%s\n' "$active_lines" | head -n "${abs_n}" | tail -n 1)"
     fi
@@ -2139,216 +2202,21 @@ clk_do_edit() {
         tag)
             [ -n "$value" ] || clk__die 1 "Missing new tag for 'edit ${signed_n} tag <new-tag>'."
             clk__validate_tag "$value"
+            if [ "$status" = "active" ] && [ "$value" != "$tag" ] \
+                && clk__find_active "$value" >/dev/null 2>&1; then
+                clk__die 5 "Tag '$value' already has an active session. Clock out first with 'clk out $value'."
+            fi
             clk__save_undo
             tag="$value"
             local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
             clk__replace_line "$lineno" "$new_record"
             ;;
-        start)
-            [ -n "$value" ] || clk__die 1 "Missing timestamp for 'edit ${signed_n} start <timestamp>'."
-            clk__validate_timestamp "$value"
-            value="$CLK_VALIDATED_TS"
-            local new_start_epoch old_start_epoch
-            old_start_epoch="$(clk__to_epoch "$start_ts")"
-            new_start_epoch="$(clk__to_epoch "$value")"
-            if [ "$status" = "done" ]; then
-                if [ "${adjust_mode:-}" = "end" ]; then
-                    local delta=$(( new_start_epoch - old_start_epoch ))
-                    local old_end_epoch
-                    old_end_epoch="$(clk__to_epoch "$end_ts")"
-                    end_ts="$(clk__from_epoch "$(( old_end_epoch + delta ))")"
-                elif [ -z "${adjust_mode:-}" ]; then
-                    local end_epoch
-                    end_epoch="$(clk__to_epoch "$end_ts")"
-                    if [ "$new_start_epoch" -gt "$end_epoch" ]; then
-                        clk__die 1 "Start time ${value} is after end time ${end_ts}."
-                    fi
-                    length_secs=$(( end_epoch - new_start_epoch - break_secs ))
-                    if [ "$length_secs" -lt 0 ]; then
-                        clk__die 1 "Active time would be negative with start ${value} and break $(clk__fmt_duration "$break_secs")."
-                    fi
-                else
-                    clk__die 1 "Invalid --adjust '${adjust_mode}' for start. Expected: end."
-                fi
-            elif [ -n "${adjust_mode:-}" ]; then
-                clk__die 1 "--adjust is not valid for start on an active session."
-            fi
+        start|end|active|break)
+            clk__edit_times "$signed_n" "$field" "$value" "$keep" \
+                "$status" "$start_ts" "$end_ts" "$length_secs" "$break_secs" "$paused_at"
             clk__save_undo
-            start_ts="$value"
-            local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
-            clk__replace_line "$lineno" "$new_record"
-            ;;
-        end)
-            if [ "$status" = "active" ]; then
-                clk__die 1 "Cannot set end time on an active record. Use 'clk out' instead."
-            fi
-            [ -n "$value" ] || clk__die 1 "Missing timestamp for 'edit ${signed_n} end <timestamp>'."
-            clk__validate_timestamp "$value"
-            value="$CLK_VALIDATED_TS"
-            local new_end_epoch old_end_epoch start_epoch
-            new_end_epoch="$(clk__to_epoch "$value")"
-            old_end_epoch="$(clk__to_epoch "$end_ts")"
-            start_epoch="$(clk__to_epoch "$start_ts")"
-            : "${adjust_mode:=active}"
-            case "$adjust_mode" in
-                start)
-                    local delta=$(( new_end_epoch - old_end_epoch ))
-                    start_ts="$(clk__from_epoch "$(( start_epoch + delta ))")"
-                    ;;
-                active|break)
-                    if [ "$new_end_epoch" -lt "$start_epoch" ]; then
-                        clk__die 1 "End time ${value} is before start time ${start_ts}."
-                    fi
-                    local span=$(( new_end_epoch - start_epoch ))
-                    case "$adjust_mode" in
-                        active)
-                            length_secs=$(( span - break_secs ))
-                            if [ "$length_secs" -lt 0 ]; then
-                                clk__die 1 "Active time would be negative with end ${value} and break $(clk__fmt_duration "$break_secs")."
-                            fi
-                            ;;
-                        break)
-                            break_secs=$(( span - length_secs ))
-                            if [ "$break_secs" -lt 0 ]; then
-                                clk__die 1 "Break time would be negative with end ${value} and active $(clk__fmt_duration "$length_secs")."
-                            fi
-                            ;;
-                    esac
-                    ;;
-                *)
-                    clk__die 1 "Invalid --adjust '${adjust_mode}' for end. Expected: active, break, start."
-                    ;;
-            esac
-            clk__save_undo
-            end_ts="$value"
-            local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
-            clk__replace_line "$lineno" "$new_record"
-            ;;
-        active)
-            [ -n "$value" ] || clk__die 1 "Missing duration for 'edit ${signed_n} active <duration>'."
-            clk__parse_duration "$value"
-            local new_active_secs="$CLK_PARSED_DURATION_SECS"
-            if [ "$new_active_secs" -le 0 ]; then
-                clk__die 1 "Active time must be positive."
-            fi
-            if [ "$status" = "done" ]; then
-                local start_epoch end_epoch
-                start_epoch="$(clk__to_epoch "$start_ts")"
-                end_epoch="$(clk__to_epoch "$end_ts")"
-                [ -n "$adjust_mode" ] || clk__die 1 "Editing active time requires --adjust (start, end, or break)."
-                case "$adjust_mode" in
-                    start)
-                        local new_start_epoch=$(( end_epoch - new_active_secs - break_secs ))
-                        start_ts="$(clk__from_epoch "$new_start_epoch")"
-                        ;;
-                    end)
-                        local new_end_epoch=$(( start_epoch + new_active_secs + break_secs ))
-                        end_ts="$(clk__from_epoch "$new_end_epoch")"
-                        ;;
-                    break)
-                        local span=$(( end_epoch - start_epoch ))
-                        break_secs=$(( span - new_active_secs ))
-                        if [ "$break_secs" -lt 0 ]; then
-                            clk__die 1 "Active $(clk__fmt_duration "$new_active_secs") exceeds session span $(clk__fmt_duration "$span")."
-                        fi
-                        ;;
-                    *)
-                        clk__die 1 "Invalid --adjust '${adjust_mode}' for active. Expected: start, end, break."
-                        ;;
-                esac
-            else
-                [ -n "$adjust_mode" ] || clk__die 1 "Editing active time requires --adjust (start or break)."
-                case "$adjust_mode" in
-                    start)
-                        local now_epoch
-                        now_epoch="$(clk__now_epoch)"
-                        local pause_secs=0
-                        if [ -n "$paused_at" ]; then
-                            pause_secs=$(( now_epoch - paused_at ))
-                        fi
-                        local new_start_epoch=$(( now_epoch - new_active_secs - break_secs - pause_secs ))
-                        start_ts="$(clk__from_epoch "$new_start_epoch")"
-                        ;;
-                    break)
-                        local now_epoch
-                        now_epoch="$(clk__now_epoch)"
-                        local pause_secs=0
-                        if [ -n "$paused_at" ]; then
-                            pause_secs=$(( now_epoch - paused_at ))
-                        fi
-                        local elapsed=$(( now_epoch - $(clk__to_epoch "$start_ts") - pause_secs ))
-                        break_secs=$(( elapsed - new_active_secs ))
-                        if [ "$break_secs" -lt 0 ]; then
-                            clk__die 1 "Active $(clk__fmt_duration "$new_active_secs") exceeds elapsed time $(clk__fmt_duration "$elapsed")."
-                        fi
-                        ;;
-                    end)
-                        clk__die 1 "Cannot use --adjust end on an active session (no end timestamp)."
-                        ;;
-                    *)
-                        clk__die 1 "Invalid --adjust '${adjust_mode}' for active. Expected: start, end, break."
-                        ;;
-                esac
-            fi
-            clk__save_undo
-            length_secs="$new_active_secs"
-            local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
-            clk__replace_line "$lineno" "$new_record"
-            ;;
-        break)
-            [ -n "$value" ] || clk__die 1 "Missing duration for 'edit ${signed_n} break <duration>'."
-            clk__parse_duration "$value"
-            local new_break_secs="$CLK_PARSED_DURATION_SECS"
-            : "${adjust_mode:=active}"
-            if [ "$status" = "done" ]; then
-                local start_epoch end_epoch
-                start_epoch="$(clk__to_epoch "$start_ts")"
-                end_epoch="$(clk__to_epoch "$end_ts")"
-                case "$adjust_mode" in
-                    active)
-                        local span=$(( end_epoch - start_epoch ))
-                        if [ "$new_break_secs" -gt "$span" ]; then
-                            clk__die 1 "Break $(clk__fmt_duration "$new_break_secs") exceeds session span $(clk__fmt_duration "$span")."
-                        fi
-                        length_secs=$(( span - new_break_secs ))
-                        ;;
-                    start)
-                        local new_start_epoch=$(( end_epoch - length_secs - new_break_secs ))
-                        start_ts="$(clk__from_epoch "$new_start_epoch")"
-                        ;;
-                    end)
-                        local new_end_epoch=$(( start_epoch + length_secs + new_break_secs ))
-                        end_ts="$(clk__from_epoch "$new_end_epoch")"
-                        ;;
-                    *)
-                        clk__die 1 "Invalid --adjust '${adjust_mode}' for break. Expected: active, start, end."
-                        ;;
-                esac
-            else
-                case "$adjust_mode" in
-                    active|start)
-                        if [ "$adjust_mode" = "start" ]; then
-                            local now_epoch
-                            now_epoch="$(clk__now_epoch)"
-                            local pause_secs=0
-                            if [ -n "$paused_at" ]; then
-                                pause_secs=$(( now_epoch - paused_at ))
-                            fi
-                            local elapsed=$(( now_epoch - $(clk__to_epoch "$start_ts") - break_secs - pause_secs ))
-                            local new_start_epoch=$(( now_epoch - elapsed - new_break_secs - pause_secs ))
-                            start_ts="$(clk__from_epoch "$new_start_epoch")"
-                        fi
-                        ;;
-                    end)
-                        clk__die 1 "Cannot use --adjust end on an active session (no end timestamp)."
-                        ;;
-                    *)
-                        clk__die 1 "Invalid --adjust '${adjust_mode}' for break. Expected: active, start, end."
-                        ;;
-                esac
-            fi
-            clk__save_undo
-            break_secs="$new_break_secs"
+            start_ts="$CLK_EDIT_START" end_ts="$CLK_EDIT_END"
+            length_secs="$CLK_EDIT_LENGTH" break_secs="$CLK_EDIT_BREAK"
             local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
             clk__replace_line "$lineno" "$new_record"
             ;;
@@ -2383,16 +2251,8 @@ clk_do_edit() {
             local new_record="${status}${CLK_TAB}${start_ts}${CLK_TAB}${end_ts}${CLK_TAB}${tag}${CLK_TAB}${length_secs}${CLK_TAB}${break_secs}${CLK_TAB}${paused_at}${CLK_TAB}${description}"
             clk__replace_line "$lineno" "$new_record"
             ;;
-        delete)
-            clk__save_undo
-            clk__delete_line "$lineno"
-            local formatted
-            formatted="$(clk__fmt_record "$line_content")"
-            printf '\nDeleted record:\n  %s\n\n' "$formatted"
-            return 0
-            ;;
         *)
-            clk__die 1 "Unknown field '${field}'. Expected: tag, start, end, active, break, pause, on, +on, delete."
+            clk__die 1 "Unknown field '${field}'. Expected: tag, start, end, active, break, pause, on, +on."
             ;;
     esac
 
@@ -2403,9 +2263,138 @@ clk_do_edit() {
     fmt_before="$(clk__fmt_record "$line_content")"
     fmt_after="$(clk__fmt_record "$updated_line")"
     CLK_FMT_RAW=0
-    printf '\nUpdated record %s:\n  before: %s\n   after: %s\n\n' "$signed_n" "$fmt_before" "$fmt_after"
+    local shown_n="$signed_n"
+    [ "$is_negative" = "1" ] || shown_n="+${signed_n}"
+    printf '\nUpdated record %s:\n  before: %s\n   after: %s\n\n' "$shown_n" "$fmt_before" "$fmt_after"
 }
 
+
+CLK_EDIT_START=""
+CLK_EDIT_END=""
+CLK_EDIT_LENGTH=""
+CLK_EDIT_BREAK=""
+clk__edit_times() {
+    local signed_n="$1" field="$2" value="$3" keep="$4" status="$5"
+    local start_ts="$6" end_ts="$7" length_secs="$8" break_secs="$9" paused_at="${10}"
+    local running=0
+    [ "$status" = "active" ] && running=1
+
+    local now s e a b
+    now="$(clk__now_epoch)"
+    s="$(clk__to_epoch "$start_ts")"
+    if [ "$running" = "1" ]; then
+        e="${paused_at:-$now}"
+        a=$(( e - s - break_secs ))
+    else
+        e="$(clk__to_epoch "$end_ts")"
+        a="$length_secs"
+    fi
+    b="$break_secs"
+
+    [ -n "$value" ] || clk__die 1 "Missing value for 'edit ${signed_n} ${field}'."
+    if [ "$field" = "end" ] && [ "$running" = "1" ]; then
+        clk__die 1 "Cannot set end time on an active record. Use 'clk out' instead."
+    fi
+
+    local v
+    case "$field" in
+        start|end)
+            case "$value" in
+                *" earlier"|*" later")
+                    clk__parse_duration "${value% *}"
+                    local old="$s"
+                    [ "$field" = "end" ] && old="$e"
+                    case "$value" in
+                        *" earlier") v=$(( old - CLK_PARSED_DURATION_SECS )) ;;
+                        *)           v=$(( old + CLK_PARSED_DURATION_SECS )) ;;
+                    esac
+                    ;;
+                *)
+                    clk__validate_timestamp "$value"
+                    v="$(clk__to_epoch "$CLK_VALIDATED_TS")"
+                    ;;
+            esac
+            ;;
+        active|break)
+            local old="$a"
+            [ "$field" = "break" ] && old="$b"
+            case "$value" in
+                +*) clk__parse_duration "${value#+}" "$value"; v=$(( old + CLK_PARSED_DURATION_SECS )) ;;
+                -*) clk__parse_duration "${value#-}" "$value"; v=$(( old - CLK_PARSED_DURATION_SECS )) ;;
+                *)  clk__parse_duration "$value"; v="$CLK_PARSED_DURATION_SECS" ;;
+            esac
+            ;;
+    esac
+
+    local valid mover
+    case "$field" in
+        start|end) valid="break active length"; [ "$field" = "start" ] && valid="$valid end" || valid="$valid start" ;;
+        active)    valid="start end length break" ;;
+        break)     valid="length start end active" ;;
+    esac
+    : "${keep:=${valid%% *}}"
+    case " $valid " in
+        *" $keep "*) ;;
+        *) clk__die 1 "Invalid 'keep ${keep}' for ${field}. Expected one of: ${valid}." ;;
+    esac
+    case "$field:$keep" in
+        start:length) mover=end ;;
+        end:length)   mover=start ;;
+        start:*|end:*) [ "$keep" = "active" ] && mover=break || mover=active ;;
+        active:end|break:end) mover=start ;;
+        active:length) mover=break ;;
+        break:length)  mover=active ;;
+        active:*|break:*) mover=end ;;
+    esac
+    if [ "$mover" = "end" ] && [ "$running" = "1" ]; then
+        case "$field" in
+            active) mover=break ;;
+            break)  mover=active ;;
+            *) clk__die 1 "Cannot keep the length of an active session: its end is now. Use 'keep break' or 'keep active'." ;;
+        esac
+    fi
+
+    local ns="$s" ne="$e" na="$a" nb="$b"
+    case "$field" in
+        start)  ns="$v" ;;
+        end)    ne="$v" ;;
+        active) na="$v" ;;
+        break)  nb="$v" ;;
+    esac
+    case "$mover" in
+        start)  ns=$(( ne - na - nb )) ;;
+        end)    [ "$field" = "start" ] && ne=$(( e + ns - s )) || ne=$(( ns + na + nb )) ;;
+        active) na=$(( ne - ns - nb )) ;;
+        break)  nb=$(( ne - ns - na )) ;;
+    esac
+    [ "$field" = "end" ] && [ "$mover" = "start" ] && ns=$(( s + ne - e ))
+
+    if [ "$field" = "active" ] && [ "$na" -le 0 ]; then
+        clk__die 1 "Active time must be positive."
+    fi
+    [ "$na" -ge 0 ] || clk__die 1 "Active time would be negative ($(clk__fmt_duration $(( -na ))) short)."
+    if [ "$nb" -lt 0 ]; then
+        if [ "$field" = "active" ]; then
+            clk__die 1 "Break time would be negative ($(clk__fmt_duration $(( -nb ))) short). Add 'keep end' to move the start instead."
+        fi
+        clk__die 1 "Break time would be negative ($(clk__fmt_duration $(( -nb ))) short)."
+    fi
+    [ "$ns" -le "$ne" ] || clk__die 1 "Start would be after end."
+    if [ "$ne" -gt "$now" ] || [ "$ns" -gt "$now" ]; then
+        clk__die 1 "The edit would put the session in the future."
+    fi
+
+    CLK_EDIT_START="$start_ts"
+    [ "$ns" = "$s" ] || CLK_EDIT_START="$(clk__from_epoch "$ns")"
+    CLK_EDIT_BREAK="$nb"
+    if [ "$running" = "1" ]; then
+        CLK_EDIT_END="" CLK_EDIT_LENGTH=""
+    else
+        CLK_EDIT_END="$end_ts"
+        [ "$ne" = "$e" ] || CLK_EDIT_END="$(clk__from_epoch "$ne")"
+        CLK_EDIT_LENGTH="$na"
+    fi
+}
 clk_do_log() {
     "${VISUAL:-${EDITOR:-vi}}" "$CLK_LOG"
 }
@@ -2557,7 +2546,7 @@ function clip(    S, E, D, ov, frac) {
 
 clk_do_view() {
     local start_epoch="$1" end_epoch="$2" range_desc="$3"
-    local filter_tag="${4:-}" group_by="${5:-}"
+    local filter_tag="${4:-}" group_by="${5:-}" rollup="${6:-}"
 
     local start_ts end_ts
     start_ts="$(clk__from_epoch "$start_epoch")"
@@ -2619,12 +2608,13 @@ clk_do_view() {
     end_ts_str="$end_ts"
 
     local awk_result
-    awk_result="$(printf '%s' "$live_records" | awk -F'\t' -v s="$start_ts_str" -v e="$end_ts_str" -v now="$now_ts" -v tzt="$CLK_VIEW_TZT" -v ftag="$filter_tag" "$CLK_VIEW_AWK_LIB"'
+    awk_result="$(printf '%s' "$live_records" | awk -F'\t' -v s="$start_ts_str" -v e="$end_ts_str" -v now="$now_ts" -v tzt="$CLK_VIEW_TZT" -v ftag="$filter_tag" -v rollup="$rollup" "$CLK_VIEW_AWK_LIB"'
     BEGIN { ftag_init(ftag); tz_init(tzt); rs = wsec(s); re = wsec(e); nowsec = wsec(now) }
     $1 == "done" {
         if (nftags > 0 && !tag_matches($4)) next
         if (!clip()) next
         tag = $4
+        if (rollup != "" && (d = index(tag, ".")) > 1) tag = substr(tag, 1, d - 1)
         total += c_w
         if (!(tag in tagsecs)) {
             tags[++ntags] = tag
@@ -2672,6 +2662,9 @@ clk_do_view() {
     printf '%s – %s\n' "$(clk__fmt_ts_full "$start_ts")" "$(clk__fmt_ts_full "$end_ts")"
     if [ -n "$filter_tag" ]; then
         printf 'Filtered by tag: %s\n' "$(printf '%s' "$filter_tag" | sed 's/,/, /g')"
+    fi
+    if [ -n "$rollup" ]; then
+        printf 'Rolled up to top-level tags\n'
     fi
     printf '\n'
 
@@ -2809,11 +2802,12 @@ clk__view_grouped() {
         return
     fi
 
-    if [ "$group_by" = "month" ]; then
+    if [ "$group_by" = "month" ] || [ "$group_by" = "quarter" ]; then
         local month_data
-        month_data="$(printf '%s' "$day_data" | awk -F'\t' '
+        month_data="$(printf '%s' "$day_data" | awk -F'\t' -v gby="$group_by" '
         NF >= 2 {
             month_label = substr($1, 1, 7)
+            if (gby == "quarter") month_label = substr($1, 1, 4) "-Q" int((substr($1, 6, 2) + 2) / 3)
             secs = $2 + 0
             if (!(month_label in months)) {
                 morder[++nm] = month_label
@@ -3223,9 +3217,9 @@ clk__run_view() {
     local view_start_epoch=""
     local view_end_epoch=""
     local view_range_desc=""
-    local view_n view_unit view_unit_display view_anchor_epoch before_minus_val now_ep duration_secs
+    local view_n view_unit view_unit_display view_anchor_epoch duration_secs
     local view_offset view_offset_unit view_thru_offset view_thru_unit view_thru_label
-    local view_filter_tag view_group_by from_ts until_ts
+    local view_filter_tag view_group_by view_rollup from_ts until_ts
 
     case "$1" in
         all)
@@ -3240,7 +3234,7 @@ clk__run_view() {
             view_unit=""
 
             if [ $# -eq 0 ]; then
-                clk__die 1 "Missing time unit after 'past'. Usage: 'clk past [<n>] <hour(s)|day(s)|week(s)|month(s)|year(s)>'."
+                clk__die 1 "Missing time unit after 'past'. Usage: 'clk past [<n>] <hour(s)|day(s)|week(s)|month(s)|quarter(s)|year(s)>'."
             fi
 
             if printf '%s' "$1" | grep -Eq '^[0-9]+$'; then
@@ -3248,7 +3242,7 @@ clk__run_view() {
             fi
 
             if [ $# -eq 0 ]; then
-                clk__die 1 "Missing time unit. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'."
+                clk__die 1 "Missing time unit. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'."
             fi
 
             case "$1" in
@@ -3256,8 +3250,9 @@ clk__run_view() {
                 day|days)     view_unit="days"; shift ;;
                 week|weeks)   view_unit="weeks"; shift ;;
                 month|months) view_unit="months"; shift ;;
+                quarter|quarters) view_unit="quarters"; shift ;;
                 year|years)   view_unit="years"; shift ;;
-                *) clk__die 1 "Unknown time unit '$1'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'." ;;
+                *) clk__die 1 "Unknown time unit '$1'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'." ;;
             esac
 
             view_anchor_epoch="$(clk__now_epoch)"
@@ -3266,20 +3261,13 @@ clk__run_view() {
                 if [ "$1" = "before" ]; then
                     shift
                     if [ $# -eq 0 ]; then
-                        clk__die 1 "Missing value after 'before'. Expected a timestamp, 'minus <duration>' or '-<duration>'."
+                        clk__die 1 "Missing <when> after 'before'. Expected 'now', a timestamp, or -<duration>."
                     fi
-                    if [ "$1" = "minus" ] || [ "${1#-}" != "$1" ]; then
-                        clk__consume_minus "$@"
-                        before_minus_val="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                        now_ep="$(clk__now_epoch)"
-                        view_anchor_epoch=$(( now_ep - before_minus_val ))
-                    else
-                        clk__consume_timestamp "$1" "${2:-}"
-                        view_anchor_epoch="$(clk__to_epoch "$CLK_VALIDATED_TS")"
-                        shift $CLK_TIMESTAMP_ARGC
-                    fi
-                elif [ "$1" != "for" ] && [ "$1" != "by" ]; then
-                    clk__die 1 "Unexpected argument '$1'. Expected 'before', 'for', 'by', or end of command."
+                    clk__consume_when "$@"
+                    shift $CLK_WHEN_ARGC
+                    view_anchor_epoch="$(clk__to_epoch "$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")")"
+                elif [ "$1" != "for" ] && [ "$1" != "by" ] && [ "$1" != "rollup" ]; then
+                    clk__die 1 "Unexpected argument '$1'. Expected 'before', 'for', 'by', 'rollup', or end of command."
                 fi
             fi
 
@@ -3289,6 +3277,7 @@ clk__run_view() {
                 days)   duration_secs=$(( view_n * 86400 )) ;;
                 weeks)  duration_secs=$(( view_n * 604800 )) ;;
                 months) duration_secs=$(( view_n * 2592000 )) ;;
+                quarters) duration_secs=$(( view_n * 7776000 )) ;;
                 years)  duration_secs=$(( view_n * 31536000 )) ;;
             esac
 
@@ -3302,19 +3291,19 @@ clk__run_view() {
             ;;
         from)
             shift
-            [ $# -ge 1 ] || clk__die 1 "Missing <timestamp> after 'from'."
-            clk__consume_timestamp "$1" "${2:-}"
-            view_start_epoch="$(clk__to_epoch "$CLK_VALIDATED_TS")"
-            shift $CLK_TIMESTAMP_ARGC
+            [ $# -ge 1 ] || clk__die 1 "Missing <when> after 'from'."
+            clk__consume_when "$@"
+            shift $CLK_WHEN_ARGC
+            view_start_epoch="$(clk__to_epoch "$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")")"
 
             if [ $# -eq 0 ] || [ "$1" != "to" ]; then
-                clk__die 1 "Expected 'to <timestamp>' after 'from <timestamp>'."
+                clk__die 1 "Expected 'to <when>' after 'from <when>'."
             fi
             shift  # consume 'to'
-            [ $# -ge 1 ] || clk__die 1 "Missing <timestamp> after 'to'."
-            clk__consume_timestamp "$1" "${2:-}"
-            view_end_epoch="$(clk__to_epoch "$CLK_VALIDATED_TS")"
-            shift $CLK_TIMESTAMP_ARGC
+            [ $# -ge 1 ] || clk__die 1 "Missing <when> after 'to'."
+            clk__consume_when "$@"
+            shift $CLK_WHEN_ARGC
+            view_end_epoch="$(clk__to_epoch "$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")")"
 
             from_ts="$(clk__from_epoch "$view_start_epoch")"
             until_ts="$(clk__from_epoch "$view_end_epoch")"
@@ -3337,7 +3326,7 @@ clk__run_view() {
             shift
 
             if [ -z "$view_offset_unit" ]; then
-                [ $# -ge 1 ] || clk__die 1 "Missing time unit after offset. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'."
+                [ $# -ge 1 ] || clk__die 1 "Missing time unit after offset. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'."
                 view_offset_unit="$1"; shift
             fi
 
@@ -3398,6 +3387,20 @@ clk__run_view() {
                         fi
                     fi
                     ;;
+                quarter|quarters)
+                    view_start_epoch="$(clk__quarter_start_epoch "-$view_offset")"
+                    if [ "$view_offset" -eq 0 ]; then
+                        view_end_epoch="$(clk__now_epoch)"
+                        view_range_desc="This quarter"
+                    else
+                        view_end_epoch="$(clk__quarter_start_epoch "-$(( view_offset - 1 ))")"
+                        if [ "$view_offset" -eq 1 ]; then
+                            view_range_desc="Last quarter"
+                        else
+                            view_range_desc="${view_offset} quarters ago"
+                        fi
+                    fi
+                    ;;
                 year|years)
                     view_start_epoch="$(clk__year_start_epoch "-$view_offset")"
                     if [ "$view_offset" -eq 0 ]; then
@@ -3412,7 +3415,7 @@ clk__run_view() {
                         fi
                     fi
                     ;;
-                *) clk__die 1 "Unknown time unit '$view_offset_unit'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'." ;;
+                *) clk__die 1 "Unknown time unit '$view_offset_unit'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'." ;;
             esac
 
             if [ $# -gt 0 ] && [ "$1" = "through" ]; then
@@ -3433,7 +3436,7 @@ clk__run_view() {
                 shift
 
                 if [ -z "$view_thru_unit" ]; then
-                    [ $# -ge 1 ] || clk__die 1 "Missing time unit after 'through' offset. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'."
+                    [ $# -ge 1 ] || clk__die 1 "Missing time unit after 'through' offset. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'."
                     view_thru_unit="$1"; shift
                 fi
 
@@ -3491,6 +3494,19 @@ clk__run_view() {
                             fi
                         fi
                         ;;
+                    quarter|quarters)
+                        if [ "$view_thru_offset" -eq 0 ]; then
+                            view_end_epoch="$(clk__now_epoch)"
+                            view_thru_label="this quarter"
+                        else
+                            view_end_epoch="$(clk__quarter_start_epoch "-$(( view_thru_offset - 1 ))")"
+                            if [ "$view_thru_offset" -eq 1 ]; then
+                                view_thru_label="last quarter"
+                            else
+                                view_thru_label="${view_thru_offset} quarters ago"
+                            fi
+                        fi
+                        ;;
                     year|years)
                         if [ "$view_thru_offset" -eq 0 ]; then
                             view_end_epoch="$(clk__now_epoch)"
@@ -3504,7 +3520,7 @@ clk__run_view() {
                             fi
                         fi
                         ;;
-                    *) clk__die 1 "Unknown time unit '$view_thru_unit' after 'through'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', or 'year(s)'." ;;
+                    *) clk__die 1 "Unknown time unit '$view_thru_unit' after 'through'. Expected 'hour(s)', 'day(s)', 'week(s)', 'month(s)', 'quarter(s)', or 'year(s)'." ;;
                 esac
 
                 if [ "$view_end_epoch" -le "$view_start_epoch" ]; then
@@ -3526,23 +3542,36 @@ clk__run_view() {
         view_filter_tag="$1"; shift
     fi
 
+    view_rollup=""
+    if [ $# -gt 0 ] && [ "$1" = "rollup" ]; then
+        view_rollup=1; shift
+    fi
+
     view_group_by=""
     if [ $# -gt 0 ] && [ "$1" = "by" ]; then
         shift
-        [ $# -ge 1 ] || clk__die 1 "Missing <day|week|month|session> after 'by'."
+        [ $# -ge 1 ] || clk__die 1 "Missing <day|week|month|quarter|session> after 'by'."
         case "$1" in
             day)     view_group_by="day"; shift ;;
             week)    view_group_by="week"; shift ;;
             month)   view_group_by="month"; shift ;;
+            quarter) view_group_by="quarter"; shift ;;
             session) view_group_by="session"; shift ;;
-            *) clk__die 1 "Unknown grouping '$1'. Expected 'day', 'week', 'month', or 'session'." ;;
+            *) clk__die 1 "Unknown grouping '$1'. Expected 'day', 'week', 'month', 'quarter', or 'session'." ;;
         esac
+    fi
+
+    if [ $# -gt 0 ] && [ "$1" = "rollup" ]; then
+        view_rollup=1; shift
+    fi
+    if [ -n "$view_rollup" ] && [ -n "$view_group_by" ]; then
+        clk__die 1 "'rollup' cannot be combined with 'by': it rolls up the tag table, which 'by' replaces."
     fi
 
     [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after range."
 
     clk_subcmd="view"
-    clk_do_view "$view_start_epoch" "$view_end_epoch" "$view_range_desc" "$view_filter_tag" "$view_group_by"
+    clk_do_view "$view_start_epoch" "$view_end_epoch" "$view_range_desc" "$view_filter_tag" "$view_group_by" "$view_rollup"
 }
 
 
@@ -3584,7 +3613,6 @@ clk_at_timestamp=""
 clk_minus_secs=""
 clk_description=""
 clk_desc_append=""
-clk_did_description=""
 clk_for_secs=""
 clk_from_tag=""
 clk_last_n=""
@@ -3601,14 +3629,9 @@ in|i)
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
             on)
                 [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
@@ -3625,58 +3648,20 @@ in|i)
     clk_do_in "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
     ;;
 
-in-focus|I)
-    clk_subcmd="in-focus"
-    shift
-    if [ $# -eq 0 ]; then
-        clk__die 1 "Missing <tag>. Usage: 'clk in-focus <tag>'."
-    fi
-    clk_tag="$1"; shift
-
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
-                ;;
-            on)
-                [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
-                shift
-                clk_description="$*"
-                break
-                ;;
-            *)
-                clk__die 1 "Unknown option '$1' after 'clk in-focus ${clk_tag}'."
-                ;;
-        esac
-    done
-
-    clk_do_in_focus "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
-    ;;
-
 out|o)
     clk_subcmd="out"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ] && [ "$1" != "on" ] && [ "$1" != "+on" ]; then
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ] && [ "$1" != "on" ] && [ "$1" != "+on" ]; then
         clk_tag="$1"; shift
+        clk__sel_running_tag "$clk_tag" out; clk_tag="$CLK_SEL_TAG"
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
             on)
                 [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
@@ -3700,17 +3685,6 @@ out|o)
     clk_do_out "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description" "" "$clk_desc_append"
     ;;
 
-cancel|c)
-    clk_subcmd="cancel"
-    shift
-    clk_tag=""
-    if [ $# -gt 0 ]; then
-        clk_tag="$1"; shift
-    fi
-    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk cancel [<tag>]'"
-    clk_do_cancel "$clk_tag"
-    ;;
-
 status|s)
     clk_subcmd="status"
     shift
@@ -3718,46 +3692,61 @@ status|s)
     clk_do_status
     ;;
 
-last|l)
+last)
     if [ $# -ge 2 ]; then
         case "$2" in
-            hour|hours|day|days|week|weeks|month|months|year|years)
+            hour|hours|day|days|week|weeks|month|months|quarter|quarters|year|years)
                 clk__run_view "$@"
                 exit $?
                 ;;
         esac
     fi
-    clk_subcmd="last"
+    clk__die 1 "Unknown command 'last'. Run 'clk' with no arguments for usage."
+    ;;
+
+history|h)
+    clk_subcmd="history"
     shift
     if [ $# -gt 0 ]; then
         if printf '%s' "$1" | grep -Eq '^[1-9][0-9]*$'; then
             clk_last_n="$1"; shift
         else
-            clk__die 1 "Expected a positive integer (e.g., 3) for 'clk last', got '$1'."
+            clk__die 1 "Expected a positive integer (e.g., 3) for 'clk history', got '$1'."
         fi
     fi
-    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk last [<n>]'"
-    clk_do_last "${clk_last_n:-1}"
+    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk history [<n>]'"
+    clk_do_history "${clk_last_n:-1}"
+    ;;
+
+show)
+    clk_subcmd="show"
+    shift
+    [ $# -le 1 ] || clk__die 1 "Too many arguments. Usage: 'clk show [<sel>]'"
+    if [ $# -eq 0 ]; then
+        clk__require_active_tag ""
+        set -- "$CLK_ACTIVE_TAG"
+    fi
+    clk__sel_index "$1"
+    case "$CLK_SEL_INDEX" in
+        -*) clk__show_done_at "${CLK_SEL_INDEX#-}" ;;
+        *)  clk__show_active_at "$CLK_SEL_INDEX" ;;
+    esac
     ;;
 
 pause|p)
     clk_subcmd="pause"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
         clk_tag="$1"; shift
+        clk__sel_running_tag "$clk_tag" pause; clk_tag="$CLK_SEL_TAG"
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
             *)
                 clk__die 1 "Unknown option '$1' after 'clk pause'."
@@ -3772,20 +3761,16 @@ resume|r)
     clk_subcmd="resume"
     shift
 
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ]; then
         clk_tag="$1"; shift
+        clk__sel_running_tag "$clk_tag" resume; clk_tag="$CLK_SEL_TAG"
     fi
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
             *)
                 clk__die 1 "Unknown option '$1' after 'clk resume'."
@@ -3796,33 +3781,34 @@ resume|r)
     clk_do_resume "$clk_tag" "$clk_minus_secs" "$clk_at_timestamp"
     ;;
 
-resume-focus|R)
-    clk_subcmd="resume-focus"
+focus|f)
+    clk_subcmd="focus"
     shift
-
-    if [ $# -eq 0 ]; then
-        clk__die 1 "Missing <tag>. Usage: 'clk resume-focus <tag>'."
-    fi
+    [ $# -gt 0 ] || clk__die 1 "Missing <tag>. Usage: 'clk focus <tag>'."
     clk_tag="$1"; shift
+    case "$clk_tag" in
+        +[0-9]*) clk__sel_running_tag "$clk_tag" focus; clk_tag="$CLK_SEL_TAG" ;;
+    esac
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            on)
+                [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
+                shift
+                clk_description="$*"
+                break
                 ;;
             *)
-                clk__die 1 "Unknown option '$1' after 'clk resume-focus'."
+                clk__die 1 "Unknown option '$1' after 'clk focus ${clk_tag}'."
                 ;;
         esac
     done
 
-    clk_do_resume_focus "$clk_tag" "$clk_minus_secs" "$clk_at_timestamp"
+    clk_do_focus "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
     ;;
 
 unpause|up)
@@ -3831,8 +3817,9 @@ unpause|up)
 
     if [ $# -gt 0 ]; then
         clk_tag="$1"; shift
+        clk__sel_running_tag "$clk_tag" unpause; clk_tag="$CLK_SEL_TAG"
     fi
-    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk unpause [<tag>]'"
+    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk unpause [<sel>]'"
 
     clk_do_unpause "$clk_tag"
     ;;
@@ -3848,35 +3835,17 @@ switch)
     while [ $# -gt 0 ]; do
         case "$1" in
             from)
-                [ $# -ge 2 ] || clk__die 1 "Missing <old-tag> after 'from'."
-                clk_from_tag="$2"; shift 2
+                [ $# -ge 2 ] || clk__die 1 "Missing <sel> after 'from'."
+                clk__sel_running_tag "$2" "switch from"; clk_from_tag="$CLK_SEL_TAG"; shift 2
                 ;;
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
                 ;;
             on|+on)
                 [ $# -ge 2 ] || clk__die 1 "Missing <description> after '$1'."
                 shift
                 clk_description="$*"
-                break
-                ;;
-            did)
-                [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'did'."
-                shift
-                clk_did_description="$*"
-                break
-                ;;
-            +did)
-                [ $# -ge 2 ] || clk__die 1 "Missing <text> after '+did'."
-                shift
-                clk_did_description="$*"
-                clk_desc_append="append"
                 break
                 ;;
             *)
@@ -3885,140 +3854,87 @@ switch)
         esac
     done
 
-    clk_do_switch "$clk_tag" "$clk_from_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description" "$clk_did_description" "$clk_desc_append"
+    clk_do_switch "$clk_tag" "$clk_from_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
     ;;
 
 add|a)
     clk_subcmd="add"
     shift
-    if [ $# -eq 0 ]; then
-        clk__die 1 "Missing arguments. Usage: 'clk add <tag> for <duration>' or 'clk add <duration> [to <tag>]'."
-    fi
-
-    if printf '%s' "$1" | grep -Eq '^[0-9]+([hH]([0-9]+[mM])?|[mM])?$'; then
-        clk__parse_duration "$1"
-        clk_for_secs="$CLK_PARSED_DURATION_SECS"; shift
-        if [ $# -gt 0 ] && [ "$1" = "to" ]; then
-            [ $# -ge 2 ] || clk__die 1 "Missing <tag> after 'to'."
-            clk_tag="$2"; shift 2
-        fi
-        [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after 'clk add'."
-        clk_do_add_time "$clk_for_secs" "$clk_tag"
+    [ $# -ge 2 ] || clk__die 1 "Usage: 'clk add <tag> <duration> [until <when>]' or 'clk add <tag> from <when> to <when>'."
+    clk_tag="$1"; shift
+    clk_add_start=""
+    if [ "$1" = "from" ]; then
+        [ $# -ge 2 ] || clk__die 1 "Missing <when> after 'from'."
+        shift
+        clk__consume_when "$@"; shift $CLK_WHEN_ARGC
+        clk_add_start="$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")"
+        [ $# -ge 2 ] && [ "$1" = "to" ] || clk__die 1 "Expected 'to <when>' after 'clk add ${clk_tag} from <when>'."
+        shift
+        clk__consume_when "$@"; shift $CLK_WHEN_ARGC
+        clk_at_timestamp="$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")"
     else
-        clk_tag="$1"; shift
-        if [ $# -eq 0 ] || [ "$1" != "for" ]; then
-            clk__die 1 "Expected 'for <duration>' after 'clk add ${clk_tag}'. Run 'clk' for usage."
-        fi
-        shift  # consume 'for'
-        [ $# -ge 1 ] || clk__die 1 "Missing <duration> after 'for'."
         clk__parse_duration "$1"
         clk_for_secs="$CLK_PARSED_DURATION_SECS"; shift
-
-        while [ $# -gt 0 ]; do
-            case "$1" in
-                minus|-[0-9]*)
-                    clk__consume_minus "$@"
-                    clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                    ;;
-                at)
-                    [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                    clk__consume_timestamp "$2" "${3:-}"
-                    clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
-                    ;;
-                on)
-                    [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
-                    shift
-                    clk_description="$*"
-                    break
-                    ;;
-                *)
-                    clk__die 1 "Unknown option '$1' after 'clk add ${clk_tag} for <duration>'."
-                    ;;
-            esac
-        done
-
-        clk_do_add_session "$clk_tag" "$clk_for_secs" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
-    fi
-    ;;
-
-add-break|ab)
-    clk_subcmd="add-break"
-    shift
-    if [ $# -eq 0 ]; then
-        clk__die 1 "Missing <duration> in 'clk add-break <duration>'. Run 'clk' for usage."
-    fi
-    clk__parse_duration "$1"
-    clk_for_secs="$CLK_PARSED_DURATION_SECS"; shift
-
-    if [ $# -gt 0 ] && [ "$1" = "to" ]; then
-        [ $# -ge 2 ] || clk__die 1 "Missing <tag> after 'to'."
-        clk_tag="$2"; shift 2
-    fi
-    [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1'. Usage: 'clk add-break <duration> [to <tag>]'."
-
-    clk_do_add_break "$clk_for_secs" "$clk_tag"
-    ;;
-
-extend)
-    clk_subcmd="extend"
-    shift
-
-    if [ $# -gt 0 ] && [ "$1" != "minus" ] && [ "${1#-}" = "$1" ] && [ "$1" != "at" ] && [ "$1" != "by" ]; then
-        clk_tag="$1"; shift
-    fi
-
-    clk_by_secs=""
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            minus|-[0-9]*)
-                clk__consume_minus "$@"
-                clk_minus_secs="$CLK_PARSED_DURATION_SECS"; shift $CLK_MINUS_ARGC
-                ;;
-            at)
-                [ $# -ge 2 ] || clk__die 1 "Missing <timestamp> after 'at'."
-                clk__consume_timestamp "$2" "${3:-}"
-                clk_at_timestamp="$CLK_VALIDATED_TS"; shift $(( 1 + CLK_TIMESTAMP_ARGC ))
-                ;;
-            by)
-                [ $# -ge 2 ] || clk__die 1 "Missing <duration> after 'by'."
-                clk__parse_duration "$2"
-                clk_by_secs="$CLK_PARSED_DURATION_SECS"; shift 2
-                ;;
-            *)
-                clk__die 1 "Unknown option '$1' after 'clk extend'."
-                ;;
-        esac
-    done
-
-    clk_do_extend "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_by_secs"
-    ;;
-
-pop)
-    clk_subcmd="pop"
-    shift
-    clk_remove_n=""
-    if [ $# -gt 0 ]; then
-        if ! printf '%s' "$1" | grep -Eq '^-?[1-9][0-9]*$'; then
-            clk__die 1 "Expected -<n> (done) or <n> (active) index, or no argument. Usage: 'clk pop [-<n> | <n>]'"
+        if [ $# -gt 0 ] && [ "$1" = "until" ]; then
+            [ $# -ge 2 ] || clk__die 1 "Missing <when> after 'until'."
+            shift
+            clk__consume_when "$@"; shift $CLK_WHEN_ARGC
+        else
+            clk__consume_when now
         fi
-        clk_remove_n="$1"; shift
+        clk_at_timestamp="$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")"
     fi
-    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk pop [-<n> | <n>]'"
-    clk_do_remove "$clk_remove_n"
+    if [ $# -gt 0 ]; then
+        [ "$1" = "on" ] || clk__die 1 "Unknown option '$1' after 'clk add ${clk_tag}'."
+        [ $# -ge 2 ] || clk__die 1 "Missing <description> after 'on'."
+        shift
+        clk_description="$*"
+    fi
+
+    clk_do_add_session "$clk_tag" "$clk_add_start" "$clk_at_timestamp" "$clk_for_secs" "$clk_description"
     ;;
 
-reactivate|ra)
-    clk_subcmd="reactivate"
+break|b)
+    clk_subcmd="break"
     shift
-    if [ $# -eq 0 ]; then
-        clk__die 1 "Missing index. Usage: 'clk reactivate -<n>'"
-    fi
-    if ! printf '%s' "$1" | grep -Eq '^-[1-9][0-9]*$'; then
-        clk__die 1 "Expected -<n> index (done session), got '$1'. Usage: 'clk reactivate -<n>'"
-    fi
-    clk_ra_n="$1"; shift
-    [ $# -eq 0 ] || clk__die 1 "Too many arguments. Usage: 'clk reactivate -<n>'"
-    clk_do_reactivate "$clk_ra_n"
+    case $# in
+        1) clk__require_active_tag ""; clk_break_sel="$CLK_ACTIVE_TAG"; clk_break_dur="$1" ;;
+        2) clk_break_sel="$1"; clk_break_dur="$2" ;;
+        *) clk__die 1 "Usage: 'clk break [<sel>] <duration>'." ;;
+    esac
+    clk__parse_duration "$clk_break_dur"
+    clk__sel_index "$clk_break_sel"
+    clk_do_edit "$CLK_SEL_INDEX" break "+${clk_break_dur}" ""
+    ;;
+
+rm)
+    clk_subcmd="rm"
+    shift
+    [ $# -eq 1 ] || clk__die 1 "Usage: 'clk rm <sel>' (a tag, +<n> or -<n>)."
+    clk__sel_index "$1"
+    clk_do_rm "$CLK_SEL_INDEX"
+    ;;
+
+reopen)
+    clk_subcmd="reopen"
+    shift
+    [ $# -eq 1 ] || clk__die 1 "Usage: 'clk reopen <sel>' (a tag or -<n>)."
+    case "$1" in
+        +[0-9]*) clk__die 1 "'$1' names a running session; 'clk reopen' takes a finished one (a tag or -<n>)." ;;
+    esac
+    clk__sel_index "$1"
+    case "$CLK_SEL_INDEX" in
+        -*) ;;
+        *)  clk__die 5 "Tag '$1' is already running." ;;
+    esac
+    clk_do_reopen "${CLK_SEL_INDEX#-}"
+    ;;
+
+retag)
+    clk_subcmd="retag"
+    shift
+    [ $# -eq 2 ] || clk__die 1 "Expected two tags. Usage: 'clk retag <old> <new>' or 'clk retag <old>. <new>.'"
+    clk_do_retag "$1" "$2"
     ;;
 
 undo)
@@ -4050,14 +3966,8 @@ edit|e)
         exit 0
     fi
 
-    clk_edit_n=""
-    if printf '%s' "$1" | grep -Eq '^-[1-9][0-9]*$'; then
-        clk_edit_n="$1"; shift
-    elif printf '%s' "$1" | grep -Eq '^[1-9][0-9]*$'; then
-        clk_edit_n="$1"; shift
-    else
-        clk__die 1 "Expected -<n> (done) or <n> (active) index, got '$1'. Usage: 'clk edit (-<n> | <n>) <field> <value>'."
-    fi
+    clk_edit_n="$1"; shift
+    clk__sel_index "$clk_edit_n"
 
     if [ $# -eq 0 ]; then
         clk__die 1 "Missing field. Usage: 'clk edit ${clk_edit_n} <field> <value>'."
@@ -4066,7 +3976,7 @@ edit|e)
     clk_edit_field="$1"; shift
 
     clk_edit_value=""
-    clk_edit_adjust=""
+    clk_edit_keep=""
     case "$clk_edit_field" in
         on)
             [ $# -ge 1 ] || clk__die 1 "Missing <description> after 'on'."
@@ -4076,46 +3986,44 @@ edit|e)
             [ $# -ge 1 ] || clk__die 1 "Missing <text> after '+on'."
             clk_edit_value="$*"
             ;;
-        delete)
-            [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after 'delete'."
-            ;;
-        tag|start|end|active|break|pause)
+        tag|pause)
             [ $# -ge 1 ] || clk__die 1 "Missing value for 'edit ${clk_edit_n} ${clk_edit_field}'."
-            case "$clk_edit_field" in
-                start|end)
-                    if printf '%s' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' && \
-                       [ $# -ge 2 ] && printf '%s' "$2" | grep -Eq '^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$'; then
-                        clk_edit_value="$1 $2"; shift 2
-                    else
-                        clk_edit_value="$1"; shift
-                    fi
+            if [ "$clk_edit_field" = "tag" ] || [ "$1" = "clear" ]; then
+                clk_edit_value="$1"; shift
+            else
+                clk__consume_when "$@"
+                shift $CLK_WHEN_ARGC
+                clk_edit_value="$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")"
+            fi
+            [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after 'clk edit ${clk_edit_n} ${clk_edit_field} ${clk_edit_value}'."
+            ;;
+        start|end|active|break)
+            [ $# -ge 1 ] || clk__die 1 "Missing value for 'edit ${clk_edit_n} ${clk_edit_field}'."
+            case "$clk_edit_field:${2:-}" in
+                start:earlier|start:later|end:earlier|end:later)
+                    clk_edit_value="$1 $2"; shift 2
                     ;;
-                pause)
-                    if [ "$1" != "clear" ] && \
-                       printf '%s' "$1" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' && \
-                       [ $# -ge 2 ] && printf '%s' "$2" | grep -Eq '^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$'; then
-                        clk_edit_value="$1 $2"; shift 2
-                    else
-                        clk_edit_value="$1"; shift
-                    fi
+                start:*|end:*)
+                    clk__consume_when "$@"
+                    shift $CLK_WHEN_ARGC
+                    clk_edit_value="$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")"
                     ;;
                 *)
                     clk_edit_value="$1"; shift
                     ;;
             esac
-            if [ $# -ge 1 ] && [ "$1" = "--adjust" ]; then
-                shift
-                [ $# -ge 1 ] || clk__die 1 "Missing value after --adjust."
-                clk_edit_adjust="$1"; shift
+            if [ $# -ge 1 ] && [ "$1" = "keep" ]; then
+                [ $# -ge 2 ] || clk__die 1 "Missing <what> after 'keep'."
+                clk_edit_keep="$2"; shift 2
             fi
             [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after 'clk edit ${clk_edit_n} ${clk_edit_field} ${clk_edit_value}'."
             ;;
         *)
-            clk__die 1 "Unknown field '${clk_edit_field}'. Expected: tag, start, end, active, break, pause, on, +on, delete."
+            clk__die 1 "Unknown field '${clk_edit_field}'. Expected: tag, start, end, active, break, pause, on, +on."
             ;;
     esac
 
-    clk_do_edit "$clk_edit_n" "$clk_edit_field" "$clk_edit_value" "$clk_edit_adjust"
+    clk_do_edit "$CLK_SEL_INDEX" "$clk_edit_field" "$clk_edit_value" "$clk_edit_keep"
     ;;
 
 log)
@@ -4135,27 +4043,32 @@ alias)
 -[0-9]*)
     if [ $# -ge 2 ]; then
         case "$2" in
-            hour|hours|day|days|week|weeks|month|months|year|years)
+            hour|hours|day|days|week|weeks|month|months|quarter|quarters|year|years)
                 clk__run_view "$@"
                 exit $?
                 ;;
         esac
     fi
-    clk_subcmd="last"
+    clk_subcmd="show"
     clk_last_n="$1"
     clk__validate_positive_int "${clk_last_n#-}" "<n> in 'clk -<n>'"
     [ $# -eq 1 ] || clk__die 1 "Too many arguments. Usage: 'clk -<n>'"
     clk__show_done_at "${clk_last_n#-}"
     ;;
 
-[1-9]*)
-    if ! printf '%s' "$1" | grep -Eq '^[1-9][0-9]*$'; then
++[0-9]*)
+    if ! printf '%s' "$1" | grep -Eq '^\+[1-9][0-9]*$'; then
         clk__die 1 "Unknown command '$1'. Run 'clk' with no arguments for usage."
     fi
-    clk_subcmd="last"
-    clk_pos_n="$1"
-    [ $# -eq 1 ] || clk__die 1 "Too many arguments. Usage: 'clk <n>'"
+    clk_subcmd="show"
+    clk_pos_n="${1#+}"
+    [ $# -eq 1 ] || clk__die 1 "Too many arguments. Usage: 'clk +<n>'"
     clk__show_active_at "$clk_pos_n"
+    ;;
+
+[0-9]*)
+    clk__sel_bare_n_check "$1"
+    clk__die 1 "Unknown command '$1'. Run 'clk' with no arguments for usage."
     ;;
 
 all|past|from|this|today|yesterday)
