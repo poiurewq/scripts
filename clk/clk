@@ -10,7 +10,7 @@ CLK_FMT_RAW=0
 CLK_FMT_DONE_TAG_WIDTH=0
 CLK_TAB='	'
 CLK_LOG_VERSION_MARKER='#clk-v4'
-CLK_VERSION="2.0.0"
+CLK_VERSION="2.1.1"
 
 CLK_OS="$(uname)"
 case "$CLK_OS" in
@@ -72,7 +72,7 @@ Utilities:
     from <when> to <when>
 
 <filter>:
-    [for <tag,tag.,...>] [by {day|week|month|quarter|session} | rollup]
+    [for <tag,tag.,...>] [by {day|week|month|quarter|session} | rollup | cumulative]
 
 <sel>        = <tag> | +<n> | -<n>
                +<n> is a running session as 'clk status' numbers it, -<n> the nth most
@@ -2596,6 +2596,13 @@ clk_do_view() {
 
     printf '\n'
 
+    if [ "$group_by" = "cumulative" ]; then
+        clk__view_cumulative "$start_ts" "$end_ts" "$start_epoch" "$range_desc" \
+            "$filter_tag" "$live_count" "$live_records" "$now_ts"
+        printf '\n'
+        return
+    fi
+
     if [ -n "$group_by" ]; then
         clk__view_grouped "$start_ts" "$end_ts" "$start_epoch" "$end_epoch" \
             "$range_desc" "$filter_tag" "$group_by" "$live_count" "$live_records" "$now_ts"
@@ -2658,7 +2665,7 @@ clk_do_view() {
         line_num=$(( line_num + 1 ))
     done <<< "$awk_result"
 
-    printf '%s\n' "$range_desc"
+    [ -z "$range_desc" ] || printf '%s\n' "$range_desc"
     printf '%s – %s\n' "$(clk__fmt_ts_full "$start_ts")" "$(clk__fmt_ts_full "$end_ts")"
     if [ -n "$filter_tag" ]; then
         printf 'Filtered by tag: %s\n' "$(printf '%s' "$filter_tag" | sed 's/,/, /g')"
@@ -2767,7 +2774,7 @@ clk__view_grouped() {
     }
     ')"
 
-    printf '%s\n' "$range_desc"
+    [ -z "$range_desc" ] || printf '%s\n' "$range_desc"
     printf '%s – %s\n' "$(clk__fmt_ts_full "$start_ts")" "$(clk__fmt_ts_full "$end_ts")"
     if [ -n "$filter_tag" ]; then
         printf 'Tag: %s  (by %s)\n\n' "$(printf '%s' "$filter_tag" | sed 's/,/, /g')" "$group_by"
@@ -2892,6 +2899,128 @@ clk__view_grouped() {
     else
         clk__view_render_bars "$day_data" "$bar_width"
     fi
+
+    if [ "$live_count" -gt 0 ]; then
+        clk__view_live_note "$live_count"
+    fi
+}
+
+clk__view_cumulative() {
+    local start_ts="$1" end_ts="$2" start_epoch="$3" range_desc="$4"
+    local filter_tag="$5" live_count="$6" live_records="$7" now_ts="$8"
+
+    local term_cols
+    term_cols="$(stty size 2>/dev/null </dev/tty | awk '{print $2}')"
+    if [ -z "$term_cols" ] || [ "$term_cols" -le 0 ] 2>/dev/null; then
+        term_cols=80
+    fi
+
+    local chart
+    chart="$(printf '%s' "$live_records" | awk -F'\t' -v s="$start_ts" -v e="$end_ts" -v now="$now_ts" -v tzt="$CLK_VIEW_TZT" -v ftag="$filter_tag" -v from_first="$([ "$start_epoch" -eq 0 ] && echo 1)" -v cols="$term_cols" "$CLK_VIEW_AWK_LIB"'
+    BEGIN { ftag_init(ftag); tz_init(tzt); rs = wsec(s); re = wsec(e); nowsec = wsec(now) }
+    $1 == "done" {
+        if (nftags > 0 && !tag_matches($4)) next
+        if (!clip()) next
+        n++; ws[n] = c_ws; we[n] = c_we; wk[n] = $5 + 0; sp[n] = c_span
+        total += c_w
+        if (first == "" || c_ws < first) first = c_ws
+    }
+    function tick(t, lbl,    c) {
+        c = int((t - ps) / cw)
+        if (c < 0 || c >= W) return
+        axis[c] = "┬"
+        if (c > lab_end && 6 + c + length(lbl) <= cols) {
+            labels = labels sprintf("%*s%s", c - lab_end - 1, "", lbl)
+            lab_end = c + length(lbl) - 1
+        }
+    }
+    END {
+        if (n == 0 || total <= 0) exit
+        printf "%d\n", int(total + 0.5)
+        H = 10; W = cols - 7; if (W < 20) W = 20
+        ps = (from_first == 1) ? first : rs; pe = re
+        if (pe <= ps) pe = ps + 1
+        cw = (pe - ps) / W
+
+        for (i = 1; i <= n; i++) {
+            if (sp[i] <= 0) {
+                c = int((ws[i] - ps) / cw); if (c >= W) c = W - 1; if (c < 0) c = 0
+                add[c] += wk[i]; continue
+            }
+            for (c = int((ws[i] - ps) / cw); c < W && ps + c * cw < we[i]; c++) {
+                if (c < 0) continue
+                a = ps + c * cw; b = a + cw
+                if (a < ws[i]) a = ws[i]
+                if (b > we[i]) b = we[i]
+                if (b > a) add[c] += wk[i] * (b - a) / sp[i]
+            }
+        }
+        cum = 0
+        for (c = 0; c < W; c++) { cum += add[c]; lvl[c] = int(cum / total * H * 8 + 0.5); if (lvl[c] > H * 8) lvl[c] = H * 8 }
+
+        split("▁ ▂ ▃ ▄ ▅ ▆ ▇ █", blk, " ")
+        for (r = H - 1; r >= 0; r--) {
+            if (r == H - 1) line = "100% ┤"
+            else if (r == H / 2 - 1) line = " 50% ┤"
+            else line = "     │"
+            for (c = 0; c < W; c++) {
+                f = lvl[c] - r * 8
+                if (f > 8) f = 8
+                line = line ((f > 0) ? blk[f] : " ")
+            }
+            sub(/ +$/, "", line)
+            print line
+        }
+
+        for (c = 0; c < W; c++) axis[c] = "─"
+        labels = ""; lab_end = -1
+        span = pe - ps
+        if (span <= 36 * 3600) {
+            split("1 2 3 4 6 12 24", steps, " ")
+            for (k = 1; k < 7 && steps[k] * 3600 / cw < 7; k++) ;
+            st = steps[k] * 3600
+            for (t = int((ps + st - 1) / st) * st; t < pe; t += st) tick(t, substr(wts(t), 12, 5))
+        } else if (span <= 120 * 86400) {
+            split("1 2 7 14 28", steps, " ")
+            for (k = 1; k < 5 && steps[k] * 86400 / cw < 7; k++) ;
+            st = steps[k] * 86400
+            t = int((ps + 86399) / 86400) * 86400
+            if (steps[k] >= 7) while (int(t / 86400) % 7 != 0) t += 86400
+            for (; t < pe; t += st) tick(t, substr(wts(t), 6, 5))
+        } else {
+            split("1 2 3 6 12", steps, " ")
+            for (k = 1; k < 5 && steps[k] * 30.4 * 86400 / cw < 9; k++) ;
+            st = steps[k]
+            while (st * 30.4 * 86400 / cw < 9) st += 12
+            y = substr(wts(ps), 1, 4) + 0; m = substr(wts(ps), 6, 2) + 0
+            while ((m - 1) % st != 0 && st <= 12) { m++; if (m > 12) { m = 1; y++ } }
+            for (;;) {
+                t = wsec(sprintf("%04d-%02d-01T00:00:00", y, m))
+                if (t >= pe) break
+                if (t >= ps) tick(t, sprintf("%04d-%02d", y, m))
+                m += st; while (m > 12) { m -= 12; y++ }
+            }
+        }
+        line = "  0% └"
+        for (c = 0; c < W; c++) line = line axis[c]
+        print line
+        if (labels != "") print "      " labels
+    }
+    ' "$CLK_LOG" - 2>/dev/null)"
+
+    [ -z "$range_desc" ] || printf '%s\n' "$range_desc"
+    printf '%s – %s\n' "$(clk__fmt_ts_full "$start_ts")" "$(clk__fmt_ts_full "$end_ts")"
+    if [ -z "$chart" ]; then
+        printf '\nNo completed sessions in this range.\n'
+        return
+    fi
+    local total_secs="${chart%%$'\n'*}"
+    if [ -n "$filter_tag" ]; then
+        printf 'Tag: %s  (cumulative, 100%% = %s)\n\n' "$(printf '%s' "$filter_tag" | sed 's/,/, /g')" "$(clk__fmt_duration "$total_secs")"
+    else
+        printf 'All tags  (cumulative, 100%% = %s)\n\n' "$(clk__fmt_duration "$total_secs")"
+    fi
+    printf '%s\n' "${chart#*$'\n'}"
 
     if [ "$live_count" -gt 0 ]; then
         clk__view_live_note "$live_count"
@@ -3219,7 +3348,7 @@ clk__run_view() {
     local view_range_desc=""
     local view_n view_unit view_unit_display view_anchor_epoch duration_secs
     local view_offset view_offset_unit view_thru_offset view_thru_unit view_thru_label
-    local view_filter_tag view_group_by view_rollup from_ts until_ts
+    local view_filter_tag view_group_by view_rollup view_cumulative
 
     case "$1" in
         all)
@@ -3266,8 +3395,8 @@ clk__run_view() {
                     clk__consume_when "$@"
                     shift $CLK_WHEN_ARGC
                     view_anchor_epoch="$(clk__to_epoch "$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")")"
-                elif [ "$1" != "for" ] && [ "$1" != "by" ] && [ "$1" != "rollup" ]; then
-                    clk__die 1 "Unexpected argument '$1'. Expected 'before', 'for', 'by', 'rollup', or end of command."
+                elif [ "$1" != "for" ] && [ "$1" != "by" ] && [ "$1" != "rollup" ] && [ "$1" != "cumulative" ]; then
+                    clk__die 1 "Unexpected argument '$1'. Expected 'before', 'for', 'by', 'rollup', 'cumulative', or end of command."
                 fi
             fi
 
@@ -3305,9 +3434,7 @@ clk__run_view() {
             shift $CLK_WHEN_ARGC
             view_end_epoch="$(clk__to_epoch "$(clk__resolve_time "$CLK_WHEN_AT" "$CLK_WHEN_MINUS")")"
 
-            from_ts="$(clk__from_epoch "$view_start_epoch")"
-            until_ts="$(clk__from_epoch "$view_end_epoch")"
-            view_range_desc="$(clk__fmt_ts_full "$from_ts") → $(clk__fmt_ts_full "$until_ts")"
+            view_range_desc=""
             ;;
         -[0-9]*|this|today|yesterday|last)
             view_offset_unit=""
@@ -3542,6 +3669,11 @@ clk__run_view() {
         view_filter_tag="$1"; shift
     fi
 
+    view_cumulative=""
+    if [ $# -gt 0 ] && [ "$1" = "cumulative" ]; then
+        view_cumulative=1; shift
+    fi
+
     view_rollup=""
     if [ $# -gt 0 ] && [ "$1" = "rollup" ]; then
         view_rollup=1; shift
@@ -3566,6 +3698,15 @@ clk__run_view() {
     fi
     if [ -n "$view_rollup" ] && [ -n "$view_group_by" ]; then
         clk__die 1 "'rollup' cannot be combined with 'by': it rolls up the tag table, which 'by' replaces."
+    fi
+    if [ $# -gt 0 ] && [ "$1" = "cumulative" ]; then
+        view_cumulative=1; shift
+    fi
+    if [ -n "$view_cumulative" ]; then
+        if [ -n "$view_group_by" ] || [ -n "$view_rollup" ]; then
+            clk__die 1 "'cumulative' cannot be combined with 'by' or 'rollup': each is its own display."
+        fi
+        view_group_by="cumulative"
     fi
 
     [ $# -eq 0 ] || clk__die 1 "Unexpected argument '$1' after range."

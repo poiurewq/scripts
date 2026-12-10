@@ -1,6 +1,6 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt CLK 1
-.Os "clk 2.0.0"
+.Os "clk 2.1.1"
 .Sh NAME
 .Nm clk
 .Nd clock in & out of work
@@ -650,7 +650,7 @@ is one of:
 .Ar filter
 is:
 .Bl -tag -width indent -compact
-.It Oo Cm for Ar tag Ns , Ns Ar tag Ns , Ns ... Oc Oo Cm by Bro Cm day | Cm week | Cm month | Cm quarter | Cm session Brc | Cm rollup Oc
+.It Oo Cm for Ar tag Ns , Ns Ar tag Ns , Ns ... Oc Oo Cm by Bro Cm day | Cm week | Cm month | Cm quarter | Cm session Brc | Cm rollup | Cm cumulative Oc
 .El
 .Pp
 .Ar unit
@@ -769,10 +769,28 @@ sessions are filtered first, then rolled up
 .Pq e.g., Ql clk past 30 days for dev.,pm rollup .
 Cannot be combined with
 .Cm by .
+.It Cm cumulative
+Chart cumulative clocked time across the range: a filled area, the width
+of the terminal and ten rows tall, rising from 0% at the start of the range
+to 100% of the range's total, which the header states
+.Pq e.g., Ql 100% = 11h 0m .
+Steep stretches are where time accrued; flat ones are where none did.
+The x-axis is marked in hours, days, or months, depending on the span.
+With
+.Cm all ,
+the chart starts at the first session.
+Combines with
+.Cm for ;
+cannot be combined with
+.Cm by
+or
+.Cm rollup .
 .El
 .Pp
 Without
-.Cm by ,
+.Cm by
+or
+.Cm cumulative ,
 .Cm view
 displays a table of tags with total minutes, hours, and percentages.
 A session that crosses a range or bucket boundary (for example, past
@@ -923,6 +941,9 @@ $ clk from 2026-03-01 to 2026-03-15
 .Pp
 Filter by tag and see a bar chart grouped by day:
 .Dl $ clk this month for dev by day
+.Pp
+See when this week's time accrued:
+.Dl $ clk this week cumulative
 .Pp
 Combine multiple tags:
 .Dl $ clk past 2 weeks for dev,pm by week
