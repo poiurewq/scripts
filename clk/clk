@@ -10,7 +10,7 @@ CLK_FMT_RAW=0
 CLK_FMT_DONE_TAG_WIDTH=0
 CLK_TAB='	'
 CLK_LOG_VERSION_MARKER='#clk-v4'
-CLK_VERSION="2.3.0"
+CLK_VERSION="3.0.0"
 
 CLK_OS="$(uname)"
 case "$CLK_OS" in
@@ -36,7 +36,8 @@ Core workflow:
     pause | p [<sel>] [<at>]
     resume | r [<sel>] [<at>]
     unpause | up [<sel>]
-    focus | f {<tag> | +<n>} [<at>] [on <description>]
+    focus | f {<tag> | +<n>} [<at>]
+    focus-new | fn <tag> [<at>] [on <description>]
 
 Record management:
     add | a <tag> <duration> [until <when>] [on <description>]
@@ -1311,18 +1312,29 @@ clk_do_unpause() {
     printf '\nPause cancelled for session in\n  %s\n  (was paused since %s)\n  No break time was added.\n\n' "$active_tag" "$(clk__fmt_ts_display "$paused_ts")"
 }
 
-clk_do_focus() {
-    local tag="$1" at_ts="$2" minus_val="$3" description="$4"
-    if clk__find_active "$tag" >/dev/null 2>&1; then
-        [ -z "$description" ] || clk__die 1 "'on' only applies when 'clk focus' starts a new session; '$tag' is already running. Use 'clk edit $tag on ...'."
-        clk__focus_resume "$tag" "$minus_val" "$at_ts"
+clk__focus_require_running() {
+    local tag="$1" start_verb="$2"
+    clk__validate_tag "$tag"
+    clk__find_active "$tag" >/dev/null && return 0
+
+    local msg="No active session for tag '$tag'."
+    local lines lineno
+    if lines="$(clk__find_active)"; then
+        msg="${msg} Active sessions:"
+        while IFS= read -r lineno; do
+            clk__read_line "$(clk__get_line "$lineno")"
+            msg="${msg}
+  ${CLK_F4}  (started at $(clk__fmt_ts_display "$CLK_F2"))"
+        done <<< "$lines"
     else
-        clk__focus_start "$tag" "$at_ts" "$minus_val" "$description"
+        msg="${msg} No sessions are active."
     fi
+    clk__die 5 "${msg}
+To start a new session, use 'clk ${start_verb} ${tag}'."
 }
 
-clk__focus_resume() {
-    local tag="$1" minus_val="$2" at_ts="$3"
+clk_do_focus() {
+    local tag="$1" at_ts="$2" minus_val="$3"
 
     clk__require_active_tag "$tag"
     local focus_line="$CLK_ACTIVE_LINE"
@@ -1428,13 +1440,13 @@ ${lineno}"
     printf '\n'
 }
 
-clk__focus_start() {
-    local tag="$1" at_ts="$2" minus_val="$3" description="$4"
+clk_do_focus_new() {
+    local tag="$1" at_ts="$2" minus_val="$3" description="$4" focus_verb="$5"
 
     clk__validate_tag "$tag"
 
-    if clk__find_active "$tag" >/dev/null 2>&1; then
-        clk__die 5 "Tag '$tag' already has an active session. Clock out first with 'clk out $tag'."
+    if clk__find_active "$tag" >/dev/null; then
+        clk__die 5 "Tag '$tag' already has an active session. To focus on it, use 'clk ${focus_verb} ${tag}'."
     fi
 
     local start_ts
@@ -3991,13 +4003,40 @@ resume|r)
     ;;
 
 focus|f)
+    case "$1" in
+        f) clk_focus_other="fn" ;;
+        *) clk_focus_other="focus-new" ;;
+    esac
     clk_subcmd="focus"
     shift
     [ $# -gt 0 ] || clk__die 1 "Missing <tag>. Usage: 'clk focus <tag>'."
-    clk_tag="$1"; shift
-    case "$clk_tag" in
-        +[0-9]*) clk__sel_running_tag "$clk_tag" focus; clk_tag="$CLK_SEL_TAG" ;;
+    clk__sel_running_tag "$1" focus; clk_tag="$CLK_SEL_TAG"; shift
+    clk__focus_require_running "$clk_tag" "$clk_focus_other"
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            at|-[0-9]*)
+                clk__consume_time_slot "$@"
+                clk_at_timestamp="$CLK_WHEN_AT"; clk_minus_secs="$CLK_WHEN_MINUS"; shift $CLK_WHEN_ARGC
+                ;;
+            *)
+                clk__die 1 "Unknown option '$1' after 'clk focus ${clk_tag}'."
+                ;;
+        esac
+    done
+
+    clk_do_focus "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs"
+    ;;
+
+focus-new|fn)
+    case "$1" in
+        fn) clk_focus_other="f" ;;
+        *)  clk_focus_other="focus" ;;
     esac
+    clk_subcmd="focus-new"
+    shift
+    [ $# -gt 0 ] || clk__die 1 "Missing <tag>. Usage: 'clk focus-new <tag>'."
+    clk_tag="$1"; shift
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -4012,12 +4051,12 @@ focus|f)
                 break
                 ;;
             *)
-                clk__die 1 "Unknown option '$1' after 'clk focus ${clk_tag}'."
+                clk__die 1 "Unknown option '$1' after 'clk focus-new ${clk_tag}'."
                 ;;
         esac
     done
 
-    clk_do_focus "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description"
+    clk_do_focus_new "$clk_tag" "$clk_at_timestamp" "$clk_minus_secs" "$clk_description" "$clk_focus_other"
     ;;
 
 unpause|up)

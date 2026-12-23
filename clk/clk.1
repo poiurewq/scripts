@@ -1,6 +1,6 @@
 .Dd December 23, 2026
 .Dt CLK 1
-.Os "clk 2.3.0"
+.Os "clk 3.0.0"
 .Sh NAME
 .Nm clk
 .Nd clock in & out of work
@@ -21,7 +21,9 @@
 .Nm
 .Bro Cm unpause | Cm up Brc Op Ar sel
 .Nm
-.Bro Cm focus | Cm f Brc Bro Ar tag | Cm + Ns Ar n Brc Oo Ar at Oc Op Cm on Ar description
+.Bro Cm focus | Cm f Brc Bro Ar tag | Cm + Ns Ar n Brc Op Ar at
+.Nm
+.Bro Cm focus-new | Cm fn Brc Ar tag Oo Ar at Oc Op Cm on Ar description
 .Ss Record management
 .Nm
 .Bro Cm add | Cm a Brc Ar tag Ar duration Oo Cm until Ar when Oc Op Cm on Ar description
@@ -302,12 +304,22 @@ Fails if it is already paused.
 Resume a paused session, adding the pause to its break time.
 .It Cm unpause Op Ar sel
 Cancel a pause made by mistake, adding no break time.
-.It Cm focus Bro Ar tag | Cm + Ns Ar n Brc Oo Ar at Oc Op Cm on Ar description
-Make one session the only one not paused.
-It is started, or resumed if paused, and all others are paused at the same
-instant.
-.Cm on
-is refused unless a new session starts.
+.It Cm focus Bro Ar tag | Cm + Ns Ar n Brc Op Ar at
+Make a running session the only one not paused.
+It is resumed if paused, and all others are paused at the same instant.
+Fails, changing nothing, if
+.Ar tag
+is not running.
+One
+.Cm undo
+reverts it all.
+.It Cm focus-new Ar tag Oo Ar at Oc Op Cm on Ar description
+Start a session and pause all others at the same instant.
+Fails, changing nothing, if
+.Ar tag
+is already running; use
+.Cm focus
+instead.
 One
 .Cm undo
 reverts it all.
@@ -521,6 +533,9 @@ Move from one of several running sessions to a new one:
 .Pp
 Work on one session and pause the rest:
 .Dl $ clk focus dev
+.Pp
+Start a new session and pause the rest:
+.Dl $ clk focus-new admin
 .Pp
 Log a past session, by length or by times:
 .Dl $ clk add pm 30 until 14:00 on standup
