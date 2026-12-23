@@ -1,0 +1,67 @@
+.Dd December 23, 2026
+.Dt SUMMIT 1
+.Os "summit 0.1.0"
+.Sh NAME
+.Nm summit
+.Nd show your top commit days on GitHub, broken down by repo
+.Sh SYNOPSIS
+.Nm
+.Op Fl n Ar N
+.Op Fl f Ar DATE
+.Op Fl t Ar DATE
+.Op Fl r Ar REPO ...
+.Op Fl \-no-page
+.Nm
+.Fl \-version | Fl h
+.Sh DESCRIPTION
+.Nm
+prints a table of your top commit days, then writes a visual page to
+.Pa ~/.local/share/summit/
+and opens it when run from a terminal.
+With no arguments in a terminal, it asks before counting the past year.
+.Pp
+The options are as follows:
+.Bl -tag -width "-r, --repo REPO"
+.It Fl n , Fl \-top Ar N
+How many top days to show (default 5).
+.It Fl f , Fl \-from Ar DATE
+First day to count, YYYY-MM-DD (default: a year ago).
+.It Fl t , Fl \-to Ar DATE
+Last day to count, YYYY-MM-DD (default: today).
+.It Fl r , Fl \-repo Ar REPO
+Count only this repo, by name or owner/name; repeatable.
+.It Fl \-no-page
+Print the table only, without the visual page.
+.It Fl \-version
+Print the version.
+.It Fl h , Fl \-help
+Show the help.
+.El
+.Pp
+Dates reach back a year at most (364 days before today):
+.Nm
+finds repos through GitHub's list of those you committed to recently,
+which covers about the past year.
+.Pp
+Counts commits by the active
+.Xr gh 1
+account on the default branch of every repo GitHub lists as one it committed to
+(merges included), in this machine's time zone.
+Private repos need a token with the
+.Ql repo
+scope.
+GitHub's own calendar total is shown beside each day; it counts differently,
+so expect it not to match exactly.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa ~/.local/share/summit/
+Where the visual page is written.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Show the top 10 days of the past year:
+.Dl $ summit -n 10
+.Pp
+Count one repo since June, table only:
+.Dl $ summit -r scripts -f 2026-06-01 --no-page

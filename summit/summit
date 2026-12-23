@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""summit shows your top commit days on GitHub, broken down by repo.
+
+Usage: summit [-n N] [-f DATE] [-t DATE] [-r REPO]... [--no-page]
+  -n, --top N       how many top days to show (default 5)
+  -f, --from DATE   first day to count, YYYY-MM-DD (default: a year ago)
+  -t, --to DATE     last day to count, YYYY-MM-DD (default: today)
+  -r, --repo REPO   count only this repo, by name or owner/name; repeatable
+      --no-page     print the table only, without the visual page
+      --version     print the version
+  -h, --help        show this help
+
+Prints a table, then writes a visual page to ~/.local/share/summit/
+and opens it when run from a terminal. With no arguments in a terminal,
+it asks before counting the past year.
+
+Dates reach back a year at most (364 days before today): summit finds repos
+through GitHub's list of those you committed to recently, which covers about
+the past year.
+
+Counts commits by the active `gh` account on the default branch of every repo
+GitHub lists as one it committed to (merges included), in this machine's time
+zone. Private repos need a token with the `repo` scope. GitHub's own calendar
+total is shown beside each day; it counts differently, so expect it not to
+match exactly.
+"""
+import argparse
+import json
+import math
+import random
+import re
+import subprocess
+import sys
+import webbrowser
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time, timedelta, timezone
+from html import escape
+from pathlib import Path
+from string import Template
+
+SUMMIT_VERSION="0.1.0"
+TOP = 5
+NAMED = 7  # repos that get their own color; the rest are "Other"
+OUT = Path.home() / ".local/share/summit"
+
+
+def gh(*args):
+    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, encoding="utf-8")
+    if p.returncode:
+        if "Git Repository is empty" in p.stdout + p.stderr:
+            return None
+        raise RuntimeError(f"gh api {args[-1]}\n{p.stderr.strip()}")
+    return p.stdout
+
+
+def fetch_commits(pool, repos, login, since, until):
+    """Yield (repo, sha, local author date), fetching pages in parallel."""
+    def page(repo, n):
+        out = gh("-i", f"repos/{repo}/commits?author={login}&since={since}&until={until}&per_page=100&page={n}")
+        if out is None:
+            return [], 1
+        head, body = re.split(r"\r?\n\r?\n", out, maxsplit=1)
+        last = re.search(r'[?&]page=(\d+)[^>]*>; rel="last"', head)
+        return json.loads(body), int(last.group(1)) if last else 1
+
+    first = list(pool.map(lambda r: page(r, 1), repos))
+    rest = [(r, n) for r, (_, last) in zip(repos, first) for n in range(2, last + 1)]
+    pages = list(zip(repos, (c for c, _ in first)))
+    pages += zip((r for r, _ in rest), pool.map(lambda x: page(*x)[0], rest))
+    for repo, commits in pages:
+        for c in commits:
+            when = datetime.fromisoformat(c["commit"]["author"]["date"].replace("Z", "+00:00"))
+            yield repo, c["sha"], when.astimezone().date()
+
+
+def collect(start, end, only=()):
+    query = """query($from:DateTime!,$to:DateTime!){viewer{login contributionsCollection(from:$from,to:$to){
+      contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}"""
+    viewer = json.loads(gh("graphql", "-f", f"from={start}T00:00:00Z", "-f", f"to={end}T23:59:59Z",
+                           "-f", f"query={query}"))["data"]["viewer"]
+    weeks = viewer["contributionsCollection"]["contributionCalendar"]["weeks"]
+    calendar = {d["date"]: d["contributionCount"] for w in weeks for d in w["contributionDays"]}
+
+    utc = lambda d: datetime.combine(d, time()).astimezone().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since, until = utc(start), utc(end + timedelta(days=1))
+    repos_query = """query($endCursor:String){viewer{repositoriesContributedTo(first:100,after:$endCursor,
+      contributionTypes:[COMMIT],includeUserRepositories:true){pageInfo{hasNextPage endCursor} nodes{nameWithOwner pushedAt}}}}"""
+    repos = gh("graphql", "--paginate", "--jq",
+               f'.data.viewer.repositoriesContributedTo.nodes[] | select(.pushedAt >= "{since}") | .nameWithOwner',
+               "-f", f"query={repos_query}").split()
+    if only:
+        wanted = {r.lower() for r in only}
+        repos = [r for r in repos if r.lower() in wanted or short(r).lower() in wanted]
+        missing = wanted - {r.lower() for r in repos} - {short(r).lower() for r in repos}
+        if missing:
+            raise RuntimeError(f"no commits of yours since {label(start)} in: {', '.join(sorted(missing))}")
+    days, seen = defaultdict(Counter), set()
+    with ThreadPoolExecutor(12) as pool:
+        for repo, sha, day in fetch_commits(pool, repos, viewer["login"], since, until):
+            if start <= day <= end and sha not in seen:  # a fork can repeat its parent's commits
+                seen.add(sha)
+                days[day][repo] += 1
+    return viewer["login"], len(repos), days, calendar
+
+
+def rank(days, top=TOP):
+    """Top days by commit count, earlier first on a tie, and the day after them."""
+    ranked = sorted(days.items(), key=lambda d: (-sum(d[1].values()), d[0]))
+    return ranked[:top], next(iter(ranked[top:]), None)
+
+
+def label(day):
+    return f"{day:%a, %b} {day.day}, {day.year}"
+
+
+def short(repo):
+    return repo.split("/")[1]
+
+
+def print_table(top, calendar):
+    print(f"{'#':<3}{'Date':<19}{'Commits':>7}{'GitHub':>8}   Breakdown")
+    for i, (day, repos) in enumerate(top, 1):
+        total = sum(repos.values())
+        big = [(r, n) for r, n in repos.most_common() if n / total >= 0.03]
+        parts = [f"{short(r)} {n} ({n / total:.0%})" for r, n in big]
+        if len(repos) > len(big):
+            parts.append(f"{len(repos) - len(big)} more {total - sum(n for _, n in big)}")
+        print(f"{i:<3}{label(day):<19}{total:>7}{calendar.get(str(day), 0):>8}   {', '.join(parts)}")
+
+
+PAGE = Template("""<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>Top commit days</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--mut:light-dark(#666,#9c9c9c);--line:light-dark(#e7e7e7,#303030);
+--c0:light-dark(#257de0,#338ced);--c1:light-dark(#f47230,#e76624);--c2:light-dark(#00b894,#00a888);--c3:light-dark(#f2a600,#d28e05);
+--c4:light-dark(#ee7fac,#e24d8b);--c5:light-dark(#008a17,#0aac23);--c6:light-dark(#6a4ce2,#9887ef);--other:light-dark(#a9a9a9,#6b6b6b);
+--sky0:light-dark(#bcd3ea,#141c28);--sky1:light-dark(#eef4fa,#1f2530);--rock0:light-dark(#6c7787,#7d8898);--rock1:light-dark(#3a414d,#3a414d);--snow:light-dark(#fff,#e6edf5);
+--gold:light-dark(#f2b200,#f6c544);--plain:light-dark(#fff,#d5d8dd)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0 auto;max-width:1080px;padding:clamp(20px,5vw,56px);background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.08;margin:0 0 10px}p{margin:0 0 24px;max-width:65ch}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mut);margin-bottom:10px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px}
+.day{display:grid;grid-template-columns:140px minmax(0,1fr);gap:4px 20px;padding:18px 0;border-top:1px solid var(--line)}
+.total{font-size:40px;font-weight:600;line-height:1}.date{font-size:14px;margin-top:6px}.mut,small{font-size:13px;color:var(--mut)}
+.row{display:flex;gap:2px}.bar{height:28px;margin:6px 0}
+.seg{border-radius:4px;min-width:2px;position:relative}
+.seg:hover::after,.seg:focus::after,.range .tip{content:attr(aria-label);position:absolute;z-index:1;bottom:calc(100% + 6px);left:0;width:max-content;max-width:240px;white-space:pre-line;padding:8px 10px;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 14px #0003}
+.seg.end::after{left:auto!important;right:0}
+.names>div{white-space:nowrap;font-size:15px;line-height:1.3}.names b,.names small{display:table}
+.range{position:relative;container-type:inline-size;margin:0 0 28px}.range svg{display:block;width:100%;height:auto;border-radius:8px}
+.range text{font:13px system-ui,sans-serif;fill:var(--mut)}
+.peak{position:absolute;width:2%;aspect-ratio:1;translate:-50% -50%;display:grid;place-items:center;border-radius:50%;color:#191919;font:600 1.2cqw/1 system-ui,sans-serif;
+background:color-mix(in oklab,var(--gold) var(--gold-mix),var(--plain));border:1px solid color-mix(in srgb,var(--ink) 30%,transparent)}
+.range .tip{bottom:calc(100% + 4px);translate:-50% 0}.range .tip[hidden]{display:none}
+footer{border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--mut)}
+@media(max-width:560px){.day{grid-template-columns:minmax(0,1fr)}}
+</style>
+<h1>Top $count commit days</h1><p>$lead</p>$range
+<div class="legend">$legend</div>$days
+<footer>$foot</footer>
+<script>
+const fit=()=>document.querySelectorAll('.names>div>*').forEach(e=>{e.style.visibility='';if(e.offsetWidth>e.parentNode.offsetWidth)e.style.visibility='hidden'});
+fit();addEventListener('resize',fit);
+const tip=document.querySelector('.range .tip'),hide=()=>tip.hidden=true;
+document.querySelectorAll('.peak').forEach(p=>{const show=()=>{tip.textContent=p.getAttribute('aria-label');
+tip.hidden=false;const half=tip.offsetWidth/2;tip.style.left=`clamp($${half}px,$${p.style.left},calc(100% - $${half}px))`};
+p.addEventListener('pointerenter',show);p.addEventListener('focus',show);p.addEventListener('pointerleave',hide);p.addEventListener('blur',hide)});
+</script></html>""")
+
+
+W, H, BASE, SUMMIT = 1000, 280, 250, 44  # the range's drawing box: ground line and tallest peak, in px
+
+
+def mountains(days, top, start, end):
+    """An SVG range of the period's daily counts, each top day numbered on its peak.
+
+    Every day is a pyramid with its summit at the day's count, so peaks keep their
+    true heights; the ridge is the highest pyramid at each point. Seeded noise only
+    steepens the flanks, which makes them jagged, and the side facing away from the
+    light is shaded. The tallest peaks get snow that follows the terrain.
+    """
+    n = (end - start).days + 1
+    counts = [sum(days.get(start + timedelta(i), {}).values()) for i in range(n)]
+    peak = max(counts)
+    steps = max(1, round((W - 20) / n / 1.5))  # ridge points per day, about one per 1.5px
+    pad = round(10 * (n - 1) * steps / (W - 20))  # ridge points past each end, so the range runs to the border
+    xs = [i / steps for i in range(-pad, (n - 1) * steps + pad + 1)]
+    slope = peak / max(0.09 * n, 0.6)  # commits per day of flank: the tallest peak spans ~18% of the range
+    rng = random.Random(str(start))
+
+    inner = len(xs) - 2 * pad  # ridge points inside the range; noise is drawn for these, and the
+    at = lambda k: min(max(k - pad, 0), inner - 1)  # points past each end reuse the edge's
+
+    def octave(size):  # value noise in [0, 1], one lattice point every `size` ridge points
+        lattice = [rng.random() for _ in range(inner // size + 2)]
+        return [lattice[k // size] + (lattice[k // size + 1] - lattice[k // size]) * (k % size) / size
+                for k in range(inner)]
+    rough = [0.9 * a + 0.6 * b + 0.4 * c for a, b, c in zip(octave(14), octave(5), octave(2))]
+    rough = [rough[at(k)] for k in range(len(xs))]
+    snowy = random.Random()  # the snow's own draws, so changes to the shading never reshuffle it
+    snowy.setstate(rng.getstate())
+    reach = int(peak / slope) + 2
+    ridge, owner = [], []
+    for k, x in enumerate(xs):
+        best = (0, int(x))
+        for j in range(max(0, int(x) - reach), min(n, int(x) + reach + 2)):
+            h = counts[j] - slope * abs(x - j) * (1 + rough[k])
+            if h > best[0]:
+                best = (h, j)
+        ridge.append(best[0])
+        owner.append(best[1])
+
+    px = lambda x: 10 + (W - 20) * (x / (n - 1) if n > 1 else 0.5)
+    py = lambda h: BASE - (BASE - SUMMIT) * h / peak
+    pts = lambda seq: " L".join(f"{px(x):.1f},{py(h):.1f}" for x, h in seq)
+    land = f"M{px(xs[0]):.1f},{BASE} L{pts(zip(xs, ridge))} L{px(xs[-1]):.1f},{BASE} Z"
+    def smooth(seq, r):  # moving average over r points either side
+        sums = [0]
+        for v in seq:
+            sums.append(sums[-1] + v)
+        return [(sums[min(k + r + 1, len(seq))] - sums[max(k - r, 0)]) / (min(k + r + 1, len(seq)) - max(k - r, 0))
+                for k in range(len(seq))]
+
+    sm = smooth(ridge, 10)
+    shady = [sm[min(k + 1, len(xs) - 1)] < sm[k] for k in range(len(xs))]
+    sm = smooth(ridge, 1)
+    falls = [sm[k + 1] < sm[k] for k in range(len(xs) - 1)]
+    falls.append(bool(falls) and falls[-1])  # the border point carries on its slope
+    runs, k = [], 0
+    while k < len(xs):
+        stop = k
+        while stop < len(xs) and falls[stop] == falls[k]:
+            stop += 1
+        runs.append([k, stop, falls[k]])
+        k = stop
+    lee = []
+    for k, stop, down in runs:
+        if not down:
+            continue
+        if lee and (sm[k] - sm[lee[-1][1] - 1]) * (BASE - SUMMIT) / peak < 6:
+            lee[-1][1] = stop  # only a jag since the last face's valley: the same face
+        else:
+            lee.append([k, stop])
+    paths = []
+    for k, stop in lee:
+        x0, x1 = px(xs[k]), px(xs[stop - 1])
+        if (x1 - x0 >= 10 or stop == len(xs)) and ridge[k] > peak * 0.04:
+            reach = 0.4 + 0.6 * min(1, max(0, (ridge[k] / peak - 0.35) / 0.5))
+            if reach < 1:
+                foot = max(0, min(ridge[k] * (1 - reach), ridge[stop - 1] - peak * 0.05))
+                bottom = f"L{x0 + (x1 - x0) * 0.65:.1f},{py(foot):.1f}"
+            else:
+                bottom = f"L{x1 - (x1 - x0) * 0.1:.1f},{BASE} L{x0 + (x1 - x0) * 0.4:.1f},{BASE}"
+            paths.append(f'<path d="M{pts(zip(xs[k:stop], ridge[k:stop]))} {bottom} Z" fill="url(#lee)"/>')
+    shade = "".join(paths)
+
+    tooth = 8  # ridge points between zigzag turns, ~12px
+    teeth = [snowy.uniform(0.15, 0.35) if snowy.random() < 0.45 else snowy.uniform(0, 0.03)  # fingers, then shallows
+             for _ in range(inner // tooth + 2)]
+    fold, gap = [], len(xs)  # ridge points to the nearest change of pyramid: a fold between ridges
+    for k in range(len(xs)):
+        gap = 0 if k and owner[k] != owner[k - 1] else gap + 1
+        fold.append(gap)
+    for k in range(len(xs) - 2, -1, -1):
+        gap = 0 if owner[k] != owner[k + 1] else gap + 1
+        fold[k] = min(fold[k], gap)
+    calm = smooth(ridge, 8)  # the ridge without its jags
+    clamp = lambda v: min(1, max(0, v))
+    under = []
+    for k, h in enumerate(ridge):
+        near = range(max(k - 40, 0), min(k + 41, len(xs)))
+        top_ = max(ridge[m] - peak * 0.008 * abs(k - m) for m in near)  # the summit this point sits under
+        t, f = divmod(at(k), tooth)
+        zig = teeth[t] + (teeth[t + 1] - teeth[t]) * (1 - math.cos(math.pi * f / tooth)) / 2
+        snowline = peak * ((0.5 if shady[k] else 0.56) - zig / 6)
+        thick = peak * ((0.07 if shady[k] else 0.03) + zig + 0.12 * math.exp(-fold[k] / 4))
+        a, b = max(k - 20, 0), min(k + 20, len(xs) - 1)  # steepness over ~60px, not each jag
+        steep = abs(py(ridge[b]) - py(ridge[a])) / max(px(xs[b]) - px(xs[a]), 0.1)
+        cover = (clamp((h - snowline) / (peak * 0.08))  # taper in at the snowline
+                 * clamp((top_ - peak * 0.6) / (peak * 0.08))  # and away from lower peaks
+                 * (1 - clamp((steep - 3.5) / 2) * clamp((top_ - peak * 0.1 - h) / (peak * 0.05))))  # bare cliffs
+        under.append(h - cover * max(0, h - calm[k] + min(thick, (calm[k] - peak * 0.3) * 0.8)))
+    under = [h - d for h, d in zip(ridge, smooth([h - u for h, u in zip(ridge, under)], 1))]  # round off spikes
+    snow, k = [], 0  # one shape per stretch that holds snow, so bare rock gets no white hairline
+    while k < len(xs):
+        if ridge[k] - under[k] < peak * 0.002:
+            k += 1
+            continue
+        stop = k
+        while stop < len(xs) and ridge[stop] - under[stop] >= peak * 0.002:
+            stop += 1
+        a, b = max(k - 1, 0), min(stop + 1, len(xs))
+        snow.append(f"M{pts(zip(xs[a:b], ridge[a:b]))} L{pts(reversed(list(zip(xs[a:b], under[a:b]))))} Z")
+        k = stop
+    snow = " ".join(snow)
+
+    marks, badges = [], []
+    for place, (day, repos) in reversed(list(enumerate(top, 1))):
+        i, total = (day - start).days, sum(repos.values())
+        x, y = px(i), py(total)
+        by = min(py(h) for xx, h in zip(xs, ridge) if abs(px(xx) - x) <= 12) - 14
+        below = [oy for ox, oy, *_ in badges if abs(x - ox) < 22]
+        if below:
+            by = min(by, min(below) - 22)
+        repo, most = repos.most_common(1)[0]
+        tip = escape(f"{label(day)}\n{total} commits\nmost in {short(repo)}, {most / total:.0%}")
+        badges.append((x, by, place, tip))
+        marks.append(f'<line x1="{x:.1f}" y1="{by:.1f}" x2="{x:.1f}" y2="{y:.1f}" stroke="var(--ink)" opacity=".5"/>')
+    badges.reverse()
+    sky = max(0, 12 - min((b[1] for b in badges), default=12))  # extra sky above the chart, in px
+    gold = lambda place: 100 * (1 - (place - 1) / max(len(top) - 1, 1)) ** 1.4  # #1 gold, fading to plain
+    pins = "".join(f'<div class="peak" tabindex="0" role="img" aria-label="{tip}" '
+                   f'style="left:{x / W:.2%};top:{(by + sky) / (H + sky):.2%};--gold-mix:{gold(place):.0f}%">'
+                   f'{place}</div>' for x, by, place, tip in badges)
+
+    ticks = []
+    if n >= 45:
+        d = start.replace(day=1)
+        while d <= end:
+            if d >= start:
+                ticks.append(f'<text x="{px((d - start).days):.1f}" y="{H - 10}">{d:%b}</text>')
+            d = (d + timedelta(days=32)).replace(day=1)
+    else:
+        ticks.append(f'<text x="{px(0):.1f}" y="{H - 10}">{start:%b} {start.day}</text>')
+        ticks.append(f'<text x="{px(n - 1):.1f}" y="{H - 10}" text-anchor="end">{end:%b} {end.day}</text>')
+
+    return (f'<div class="range"><svg viewBox="0 {-sky} {W} {H + sky}" role="img" aria-label="Commits per day from '
+            f'{label(start)} to {label(end)}, drawn as a mountain range">'
+            '<defs><linearGradient id="sky" x2="0" y2="1"><stop offset="0" stop-color="var(--sky0)"/>'
+            '<stop offset="1" stop-color="var(--sky1)"/></linearGradient>'
+            '<linearGradient id="rock" x2="0" y2="1"><stop offset="0" stop-color="var(--rock0)"/>'
+            '<stop offset="1" stop-color="var(--rock1)"/></linearGradient>'
+            '<linearGradient id="lee"><stop offset="0" stop-color="#0b1830" stop-opacity=".28"/>'
+            '<stop offset="1" stop-color="#0b1830" stop-opacity=".5"/></linearGradient>'
+            f'<clipPath id="land"><path d="{land}"/></clipPath></defs>'
+            f'<rect y="{-sky}" width="{W}" height="{BASE + sky}" fill="url(#sky)"/>'
+            f'<path d="{land}" fill="url(#rock)"/><g clip-path="url(#land)">'
+            f'<path d="{snow}" fill="var(--snow)"/>'
+            f'{shade}</g>'
+            f'{"".join(marks)}{"".join(ticks)}</svg>{pins}<div class="tip" hidden></div></div>')
+
+
+def render(days, top, runner_up, calendar, login, start, end, only=()):
+    totals = Counter()
+    for _, repos in top:
+        totals.update(repos)
+    named = [r for r, _ in totals.most_common(NAMED)]
+    colors = {r: f"var(--c{i})" for i, r in enumerate(named)}
+    biggest = sum(top[0][1].values())
+
+    legend = [(short(r), colors[r]) for r in named]
+    if len(totals) > NAMED:
+        legend.append(("Other repos", "var(--other)"))
+    rows = []
+    for day, repos in top:
+        total = sum(repos.values())
+        parts = [(short(r), repos[r], colors[r], "") for r in named if repos[r]]
+        rest = [(r, n) for r, n in repos.most_common() if r not in colors]
+        if rest:
+            parts.append(("Other", sum(n for _, n in rest), "var(--other)",
+                          "".join(f"\n{short(r)} {n}" for r, n in rest)))
+        segs, names, before = [], [], 0
+        for name, n, color, extra in parts:
+            tip = escape(f"{name}: {n} commits, {n / total:.0%}{extra}")
+            side = " end" if before / biggest > 0.5 else ""
+            segs.append(f'<div class="seg{side}" tabindex="0" role="img" aria-label="{tip}" style="flex:{n} 1 0;background:{color}"></div>')
+            names.append(f'<div style="flex:{n} 1 0"><b>{n}</b><small>{escape(name)}</small></div>')
+            before += n
+        width = f"width:{100 * total / biggest:.2f}%"
+        rows.append(f'<div class="day"><div><div class="total">{total}</div><div class="date">{label(day)}</div>'
+                    f'<div class="mut">GitHub shows {calendar.get(str(day), 0)}</div></div><div>'
+                    f'<div class="row bar" style="{width}">{"".join(segs)}</div>'
+                    f'<div class="row names" style="{width}">{"".join(names)}</div></div></div>')
+
+    repo, n = top[0][1].most_common(1)[0]
+    where = f" in {escape(', '.join(only))}" if only else ""
+    foot = (f"Commits by {escape(login)}{where} on default branches, merges included, {label(start)} to {label(end)}, "
+            f"in {datetime.now().astimezone():%Z} days. GitHub's calendar counts differently.")
+    if runner_up:
+        foot += f" Next in line: {label(runner_up[0])} with {sum(runner_up[1].values())}."
+    return PAGE.substitute({
+        "count": len(top),
+        "lead": f"The biggest day was {label(top[0][0])}, with <b>{biggest}</b> commits. "
+                f"{escape(short(repo))} took <b>{n / biggest:.0%}</b> of them.",
+        "legend": "".join(f'<span><i style="background:{c}"></i>{escape(r)}</span>' for r, c in legend),
+        "range": mountains(days, top, start, end), "days": "".join(rows), "foot": foot})
+
+
+def page_name(start, end, only=()):
+    """One file per range and repo filter, so other runs don't overwrite it."""
+    repos = "".join("_" + re.sub(r"[^\w.-]", "-", r.lower()) for r in only)
+    return f"{start}_{end}{repos}.html"
+
+
+def day(text):
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {text}")
+
+
+def count(text):
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"not a positive number: {text}")
+    return int(text)
+
+
+def parse(argv):
+    today = date.today()
+    earliest = today - timedelta(days=364)
+    usage = __doc__.split("Usage: ")[1].split("\n")[0]
+    ap = argparse.ArgumentParser(prog="summit", usage=usage, add_help=False)
+    ap.add_argument("-n", "--top", type=count, default=TOP)
+    ap.add_argument("-f", "--from", dest="start", type=day, default=earliest)
+    ap.add_argument("-t", "--to", dest="end", type=day, default=today)
+    ap.add_argument("-r", "--repo", action="append", default=[])
+    ap.add_argument("--no-page", dest="page", action="store_false")
+    ap.add_argument("--version", action="version", version=f"summit {SUMMIT_VERSION}")
+    ap.add_argument("-h", "--help", action="store_true")
+    args = ap.parse_args(argv)
+    if args.start < earliest:
+        ap.error(f"--from reaches back to {earliest} at most (GitHub lists the repos you committed to "
+                 "in about the past year)")
+    if args.end > today:
+        ap.error(f"--to is after today ({today})")
+    if args.start > args.end:
+        ap.error("--from is after --to")
+    return args
+
+
+def main():
+    args = parse(sys.argv[1:])
+    if args.help:
+        print(__doc__.strip())
+        return 0
+    if len(sys.argv) == 1 and sys.stdin.isatty() and sys.stdout.isatty():
+        print("\n" + "\n\n".join(__doc__.strip().split("\n\n")[:2]))
+        print("\nDates go back one year at most: that is as far as GitHub lists the repos\n"
+              "you committed to.\n")
+        try:
+            answer = input("Count your commits over the past year? [Y/n] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 1
+        if answer not in ("", "y", "yes"):
+            return 0
+        print()
+    start, end = args.start, args.end
+    where = f" in {', '.join(args.repo)}" if args.repo else ""
+    print(f"Counting commits from {label(start)} to {label(end)}{where}...", file=sys.stderr)
+    login, repo_count, days, calendar = collect(start, end, args.repo)
+    if not days:
+        sys.exit(f"No commits found from {label(start)} to {label(end)}{where}.")
+    top, runner_up = rank(days, args.top)
+
+    print(f"{login}: {sum(sum(d.values()) for d in days.values()):,} commits, {repo_count} repos scanned\n")
+    print_table(top, calendar)
+    if runner_up:
+        print(f"\nNext in line: {label(runner_up[0])} with {sum(runner_up[1].values())}")
+    if not args.page:
+        return 0
+    OUT.mkdir(parents=True, exist_ok=True)
+    page = OUT / page_name(start, end, args.repo)
+    page.write_text(render(days, top, runner_up, calendar, login, start, end, args.repo), encoding="utf-8")
+    print(f"\nPage: {page}")
+    if sys.stdout.isatty():
+        webbrowser.open(page.as_uri())
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except RuntimeError as e:
+        sys.exit(f"error: {e}")
