@@ -1,6 +1,6 @@
-.Dd December 10, 2026
+.Dd December 23, 2026
 .Dt CLK 1
-.Os "clk 2.1.1"
+.Os "clk 2.3.0"
 .Sh NAME
 .Nm clk
 .Nd clock in & out of work
@@ -9,1014 +9,543 @@
 .Op Cm help
 .Ss Core workflow
 .Nm
-.Bro Cm in | Cm i Brc Ar tag Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
-.br
+.Bro Cm in | Cm i Brc Ar tag Oo Ar at Oc Op Cm on Ar description
 .Nm
-.Bro Cm out | Cm o Brc Op Ar sel Op Cm at Ar when | Fl Ar duration Op Cm on Ar description | Cm +on Ar text
-.br
+.Bro Cm out | Cm o Brc Oo Ar sel Oc Oo Ar at Oc Op Cm on Ar description | Cm +on Ar text
 .Nm
-.Cm switch Ar new-tag Op Cm from Ar sel Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
-.br
+.Cm switch Ar new-tag Oo Cm from Ar sel Oc Oo Ar at Oc Op Cm on Ar description
 .Nm
-.Bro Cm pause | Cm p Brc Op Ar sel Op Cm at Ar when | Fl Ar duration
-.br
+.Bro Cm pause | Cm p Brc Oo Ar sel Oc Op Ar at
 .Nm
-.Bro Cm resume | Cm r Brc Op Ar sel Op Cm at Ar when | Fl Ar duration
-.br
+.Bro Cm resume | Cm r Brc Oo Ar sel Oc Op Ar at
 .Nm
 .Bro Cm unpause | Cm up Brc Op Ar sel
-.br
 .Nm
-.Bro Cm focus | Cm f Brc Bro Ar tag | Cm + Ns Ar n Brc Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
+.Bro Cm focus | Cm f Brc Bro Ar tag | Cm + Ns Ar n Brc Oo Ar at Oc Op Cm on Ar description
 .Ss Record management
 .Nm
-.Bro Cm add | Cm a Brc Ar tag Ar duration Op Cm until Ar when Op Cm on Ar description
-.br
+.Bro Cm add | Cm a Brc Ar tag Ar duration Oo Cm until Ar when Oc Op Cm on Ar description
 .Nm
 .Bro Cm add | Cm a Brc Ar tag Cm from Ar when Cm to Ar when Op Cm on Ar description
-.br
 .Nm
-.Bro Cm break | Cm b Brc Op Ar sel Ar duration
-.br
+.Bro Cm break | Cm b Brc Oo Ar sel Oc Ar duration
 .Nm
 .Cm rm Ar sel
-.br
 .Nm
 .Cm reopen Ar sel
-.br
 .Nm
 .Cm retag Ar old new | Cm retag Ar old Ns Li \&. Ar new Ns Li \&.
 .Ss Editing
 .Nm
 .Bro Cm edit | Cm e Brc
-.br
 .Nm
 .Bro Cm edit | Cm e Brc Ar sel Bro Cm tag | Cm on | Cm +on Brc Ar value
-.br
 .Nm
 .Bro Cm edit | Cm e Brc Ar sel Cm pause Bro Ar when | Cm clear Brc
-.br
 .Nm
 .Bro Cm edit | Cm e Brc Ar sel Bro Cm start | Cm end Brc Bro Ar when | Ar duration Cm earlier | Ar duration Cm later Brc Op Cm keep Ar what
-.br
 .Nm
 .Bro Cm edit | Cm e Brc Ar sel Bro Cm active | Cm break Brc Bro Ar duration | Cm + Ns Ar duration | Fl Ar duration Brc Op Cm keep Ar what
 .Ss Viewing
 .Nm
 .Bro Cm status | Cm s Brc
-.br
 .Nm
 .Bro Cm history | Cm h Brc Op Ar n
-.br
 .Nm
 .Cm show Op Ar sel
-.br
 .Nm
 .Bro Fl Ar n | Cm + Ns Ar n Brc
-.br
 .Nm
 .Cm log
-.br
 .Nm
 .Bro Cm view | Cm v Brc Ar range Op Ar filter
-.br
 .Nm
 .Ar range Op Ar filter
 .Ss Utilities
 .Nm
 .Cm undo
-.br
 .Nm
 .Cm redo
-.br
 .Nm
 .Cm alias
 .Sh DESCRIPTION
 .Nm
-is a time-tracking CLI that lets you clock in and out of work sessions,
-tracking how long you spend on each task.
-It is designed for minimal overhead so that you can focus on work and
-still accurately track your time.
-.Pp
-All durations are stored internally in seconds for precision.
-Timestamps use ISO 8601 format
-.Pq Ql %Y\-%m\-%dT%H:%M:%S .
-The log stores each one with the UTC offset in effect when it was recorded
-.Pq e.g. Ql 2026-10-27T00:06:23-0400 ,
-so changing time zone, by travel or daylight saving time, never alters
-recorded time, even for a session that is still running.
-Times are shown, and view ranges and day boundaries are computed,
-in the current local time zone.
-Simplified forms are accepted wherever a
-.Ar timestamp
-is expected:
-.Ql HH:MM
-and
-.Ql HH:MM:SS
-are interpreted as times on the current date;
-.Ql mm-dd ,
-.Ql mm-ddTHH:MM
-and
-.Ql mm-ddTHH:MM:SS
-are interpreted as dates in the current year
-.Pq midnight if no time is given ;
-.Ql yyyy-mm-ddTHH:MM
-is treated as if seconds were
-.Ql :00 ;
-.Ql yyyy-mm-dd
-alone is treated as midnight
-.Pq Ql T00:00:00 .
-In any form with a date and a time, a space may replace the
-.Ql T ,
-as in
-.Ql 2026-01-01 10:00:30 .
-.Cm today
-and
-.Cm yesterday
-stand in for that day's
-.Ql yyyy-mm-dd
-in any of these forms, so
-.Cm yesterday
-alone is midnight yesterday and
-.Ql yesterday 17:00
-is 17:00 yesterday.
-A timestamp without a
-.Ql ±hhmm
-UTC offset is in the current local time zone.
-Timestamps that resolve to a time in the future are rejected.
-Multiple sessions may be active simultaneously.
-.Pp
-Wherever a
-.Ar duration
-is expected, the accepted forms are: a plain integer
-.Pq interpreted as minutes, e.g. Ql 90 ,
-or numbers suffixed with the units
-.Ql d
-.Pq days ,
-.Ql h ,
-.Ql m ,
-and
-.Ql s
-.Pq seconds ,
-used in that order, each at most once
-.Po e.g.\&
-.Ql 2h ,
-.Ql 45m ,
-.Ql 1h30m ,
-.Ql 1d2h ,
-.Ql 90s ,
-.Ql 1h30m45s
-.Pc .
-Spaces between units are allowed
-.Pq Ql 1h 30m ,
-the suffix letters are case-insensitive, and
-.Ql 1d
-is exactly 24 hours.
-.Pp
-A
-.Ar when
-names a point in time:
-.Cm now ,
-a
-.Ar timestamp ,
-or
-.Fl Ar duration ,
-that long before now
-.Po e.g.\&
-.Ql -5
-or
-.Ql -1h30m
-.Pc .
-A time slot with no keyword of its own is written
-.Cm at Ar when ,
-or as a bare
-.Fl Ar duration
-.Po
-.Ql clk in dev -15
-is
-.Ql clk in dev at -15
-.Pc .
-After a keyword that already introduces a time
-.Pq Cm from , Cm to , Cm before , Cm until , No and the Cm start , Cm end No and Cm pause No values of Cm edit
-the
-.Ar when
-follows directly, without
-.Cm at .
-.Pp
-A
-.Ar sel
-names one session:
-a
-.Ar tag ,
-.Cm + Ns Ar n ,
-the nth running session as
-.Cm status
-numbers them
-.Pq oldest first ,
-or
-.Fl Ar n ,
-the nth most recent completed session.
-A bare
-.Ar n
-is not a selector.
-.Cm out ,
-.Cm pause ,
-.Cm resume ,
-.Cm unpause ,
-.Cm focus ,
-and
-.Cm switch Cm from
-act on a running session, so they take a
-.Ar tag
-or
-.Cm + Ns Ar n ;
-there a leading
-.Fl Ar n
-is a time.
-.Cm edit ,
-.Cm break ,
-.Cm rm ,
-.Cm show ,
-and the single-record shortcut take any
-.Ar sel ;
-for them a
-.Ar tag
-names its running session if it has one, else its most recent
-completed session.
-.Cm reopen
-takes a completed one:
-.Fl Ar n ,
-or a
-.Ar tag
-for its most recent completed session.
-Where
-.Ar sel
-is optional and omitted, the only running session is used;
-.Cm rm
-and
-.Cm reopen
-always need one.
-.Pp
-User-facing output displays timestamps in a simplified form:
-seconds and the
-.Ql T
-separator are omitted
-.Pq e.g.\& Ql 2026-03-19 12:16 ,
-and timestamps from the current date show only the time
-.Pq e.g.\& Ql 12:16 .
-When the start and end of a completed session fall on the same day,
-the end-date is elided
-.Pq e.g., Ql 2026-03-19 09:00 -> 10:00 .
-.Pp
-.Nm
-offers a shell alias
-.Sq c
-that you can inject via
-.Ql clk alias
-for faster invocation.
-.Ss Core workflow
-.Bl -tag -width indent
-.It Bro Cm in | Cm i Brc Ar tag Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
-Clock in to a work session labeled with
-.Ar tag .
-Tags are single tokens
-.Pq no spaces or tabs
-and may use
-.Ql .\&
-as a hierarchical separator
-.Pq e.g., Ql pm.bills .
-Tags must not be purely numeric, start with
-.Ql - ,
-or be
-.Ql +
-followed by digits.
-.Pp
-Optionally specify when the session started via
-.Cm at Ar when
-or
-.Fl Ar duration
-.Pq that much time ago .
-Optionally attach a description with
-.Cm on Ar description .
-The
-.Cm on
-keyword consumes all remaining arguments.
-.Pp
-If a session for the same tag is already active, the command fails.
-Sessions with different tags may be active concurrently.
-.It Bro Cm out | Cm o Brc Op Ar sel Op Cm at Ar when | Fl Ar duration Op Cm on Ar description | Cm +on Ar text
-Clock out of the running session named by
-.Ar sel .
-If exactly one session is active,
-.Ar sel
-may be omitted and is inferred automatically.
-If multiple sessions are active,
-.Ar sel
-is required.
-.Pp
-If a description is provided via
-.Cm on ,
-it overrides any description set at clock-in.
-With
-.Cm +on
-instead, the text is appended to the existing description, joined by
-.Ql ;\& .
-If the session is currently paused, the pause is finalized
-.Pq pause duration added to break time
-before computing the session length.
-.It Cm switch Ar new-tag Op Cm from Ar sel Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
-End one session and start another atomically.
-The switch timestamp is both the end time of the old session and the
-start time of the new one.
-.Pp
-.Cm from Ar sel
-specifies which active session to close.
-If omitted and exactly one session is active, it is inferred.
-.Cm on Ar description
-describes the new session, as for
-.Cm in
-.Po
-.Cm +on
-is accepted too; the new session starts empty
-.Pc .
-To describe the session being closed, follow the switch with
-.Cm edit -1 on Ar description
-or
-.Cm edit -1 +on Ar text .
-.Pp
-If
-.Ar new-tag
-already has an active session, switch fails without closing anything;
-clock out the old session with
-.Cm out
-instead.
-.It Bro Cm pause | Cm p Brc Op Ar sel Op Cm at Ar when | Fl Ar duration
-Pause an active session.
-The session must not already be paused.
-.Cm at Ar when
-or
-.Fl Ar duration
-sets the pause start.
-If
-.Ar sel
-is omitted and exactly one session is active, it is inferred.
-.It Bro Cm resume | Cm r Brc Op Ar sel Op Cm at Ar when | Fl Ar duration
-Resume a paused session.
-The pause duration is added to the session's accumulated break time.
-.Cm at Ar when
-or
-.Fl Ar duration
-sets the resume point.
-.It Bro Cm unpause | Cm up Brc Op Ar sel
-Cancel a pause without adding break time.
-Useful when a pause was started by mistake.
-Does not affect the undo stack.
-.It Bro Cm focus | Cm f Brc Bro Ar tag | Cm + Ns Ar n Brc Op Cm at Ar when | Fl Ar duration Op Cm on Ar description
-Make one session the only one running, pausing every other running
-.Pq not already paused
-session at the same instant.
-If
-.Ar tag
-is running, it is resumed if paused, or left as-is; otherwise a new session
-starts, as with
-.Cm in .
-.Cm + Ns Ar n
-names a running session.
-.Cm at Ar when
-or
-.Fl Ar duration
-sets the instant used for the start or resume and the pauses.
-.Cm on Ar description
-describes a new session and is refused when
-.Ar tag
-is already running.
-The entire operation is a single undo step.
-.El
-.Ss Record management
-.Bl -tag -width indent
-.It Cm add Ar tag Ar duration Op Cm until Ar when Op Cm on Ar description
-Add a completed session of
-.Ar duration
-length directly to the log, ending now or at
-.Cm until Ar when .
-The start time is back-calculated from the end time and duration.
-.It Cm add Ar tag Cm from Ar when Cm to Ar when Op Cm on Ar description
-Add a completed session with the given start and end times.
-The start must be before the end.
-.It Bro Cm break | Cm b Brc Op Ar sel Ar duration
-Add
-.Ar duration
-of break time to a session: the same as
-.Ql clk edit Ar sel Cm break + Ns Ar duration .
-.Ar sel
-may name a running or a completed session; omitted, the only running
-session is used.
-The break comes out of active time, so on a paused session it cannot
-exceed the time worked before the pause.
-.It Cm rm Ar sel
-Remove a running or completed session from the log entirely and display
-the removed record.
-.Ar sel
-is required; a tag names its running session, else its latest completed one.
-The operation is undoable.
-.It Cm reopen Ar sel
-Turn a completed session back into a running one.
-.Ar sel
-is
-.Fl Ar n
-or a tag, which names that tag's latest completed session.
-The session's start time, tag, break time, and description are kept;
-the time since it ended is added to its break time, so its worked time is
-unchanged, and a hint shows the
-.Ql clk edit Ar tag Cm active + Ns Ar duration
-that counts that time as worked instead.
-Fails if the tag already has a running session.
-.It Cm retag Ar old new
-Move every session tagged
-.Ar old ,
-completed and active, onto
-.Ar new .
-With a trailing dot on both tags
-.Pq Ql clk retag old. new. ,
-the dotted family moves too:
-.Ql old.x
-becomes
-.Ql new.x ,
-matching how a trailing dot reads in a
-.Cm for
-filter.
-If
-.Ar new
-already has sessions (with a trailing dot, any tag in the
-.Ar new Ns Li \&.
-family), the two sets are merged and a warning says so:
-retagging back would then move both, so use
-.Cm undo
-to revert a merge.
-Fails, changing nothing, if the result would leave two active sessions
-on one tag.
-.El
-.Ss Editing records
-.Bl -tag -width indent
-.It Cm edit
-With no arguments, opens an interactive TUI for browsing and editing records.
-Displays all active sessions plus the most recent completed sessions (up to 10 rows).
-Use arrow keys to navigate, Enter to select a record, and
-.Sy q
-to quit.
-When editing time-related fields interactively, the TUI prompts for which field
-should absorb the change.
-Requires a terminal.
-.It Cm edit Ar sel Cm tag Ar new-tag
-Change the tag of the specified record.
-Fails on an active session if another active session already has
-.Ar new-tag .
-.It Cm edit Ar sel Bro Cm start | Cm end Brc Bro Ar when | Ar duration Cm earlier | Ar duration Cm later Brc Op Cm keep Ar what
-Change the start or end time, to
-.Ar when
-or by
-.Ar duration
-relative to its current value.
-.Cm end
-is only valid on completed records; a running session ends with
-.Cm out .
-By default active time absorbs the change
-.Pq Cm keep break .
-.Cm keep active
-changes break time instead, and
-.Cm keep length
-moves the other end by the same amount, shifting the whole session.
-.It Cm edit Ar sel Bro Cm active | Cm break Brc Bro Ar duration | Cm + Ns Ar duration | Fl Ar duration Brc Op Cm keep Ar what
-Set active or break time, or add or subtract
-.Ar duration .
-.Ar duration
-may be an integer (minutes) or a string like
-.Dq 1h30m ,
-.Dq 1h 30m ,
-.Dq 2h ,
-.Dq 45m ,
-or
-.Dq 90s .
-An active-time edit moves the end by default
-.Pq Cm keep start ;
-a break edit takes the time from active time by default
-.Pq Cm keep length .
-.Cm keep start
-moves the end,
-.Cm keep end
-moves the start, and
-.Cm keep length
-trades active and break time.
-.Pp
-.Cm keep Ar what
-names what stays fixed:
-.Cm start ,
-.Cm end ,
-.Cm length
-.Pq the clock span from start to end ,
-.Cm active
-or
-.Cm break ;
-exactly one other value changes.
-A running session's end is now: where the end would move, the other of
-active and break time changes instead.
-An edit that would leave a negative active or break time, or a session in
-the future, is refused.
-.It Cm edit Ar sel Cm pause Bro Ar when | Cm clear Brc
-Set or clear the paused-at timestamp on an active record.
-.It Cm edit Ar sel Cm on Ar description
-Change the description.
-All arguments after
-.Cm on
-are collected as the description.
-.It Cm edit Ar sel Cm +on Ar text
-Append
-.Ar text
-to the description, joined to any existing description by
-.Ql ;\& .
-All arguments after
-.Cm +on
-are collected.
-.El
-.Pp
-.Ar sel
-is a
-.Ar tag ,
-.Fl Ar n
-.Pq Fl 1 No = most recent completed session ,
-or
-.Cm + Ns Ar n
-.Pq Cm +1 No = oldest active session ;
-see
-.Sx DESCRIPTION .
-All edit operations save an undo snapshot.
-Edits show the record before and after the change for comparison.
-.Ss Viewing records
-.Bl -tag -width indent
-.It Bro Cm status | Cm s Brc
-Show all active sessions with their tag, start time, elapsed active time,
-break time, pause state, and description.
-Each session is prefixed with its positive index
-.Pq Ql +1 , Ql +2 , No ...
-matching the selector used by
-.Nm Cm + Ns Ar n ,
-.Cm edit Cm + Ns Ar n ,
-and
-.Cm rm Cm + Ns Ar n .
-If no sessions are active, prints
-.Dq \&No active sessions .
-.It Bro Cm history | Cm h Brc Op Ar n
-Show the last
-.Ar n
-completed sessions, one per line, with their
-.Fl 1 , Fl 2 , No ...
-.Fl Ar n
-index prefixes.
-.Ar n
-must be a positive integer; the default is 1.
-If
-.Ar n
-exceeds the number of completed sessions, all available are shown
-.Pq no error .
-.Cm history
-only looks at the done pool; active sessions are never shown.
-.It Cm show Op Ar sel
-Show a single session.
-A tag names its running session, else its latest completed one; with no
-.Ar sel ,
-the only running session is shown.
-.It Bro Fl Ar n | Cm + Ns Ar n Brc
-Show a single session by index, the same as
-.Cm show .
-A negative index
-.Fl Ar n
-counts back from the most recent completed session:
-.Fl 1
-is the most recent done session,
-.Fl 2
-is second-to-last, and so on.
-.Cm + Ns Ar n
-counts forward from the oldest active session:
-.Cm +1
-is the oldest active session,
-.Cm +2
-is second-oldest, and so on.
-The index prefix in the output
-.Pq e.g.\& Fl 3 No or No +2
-matches the convention used by
-.Cm edit .
-.Pp
-If a negative index is followed by a time unit, however,
-.Nm Fl Ar n Ar unit
-is interpreted as a
-.Cm view
-range
-.Pq e.g., Ql clk -1 month = Ql clk view -1 month
-rather than a single-record lookup.
-.It Cm log
-Open the log file in
-.Ev VISUAL ,
-.Ev EDITOR ,
-or
-.Xr vi 1 .
-.El
-.Ss Analysis
-The
-.Cm view
-command summarizes sessions over a time range with optional filtering.
-The
-.Cm view
-keyword is optional: any
-.Ar range
-may also be given directly as the top-level command, e.g.
-.Ql clk today ,
-.Ql clk past 3 days ,
-.Ql clk -1 month ,
-or
-.Ql clk from 2026-03-01 to 2026-03-15 .
-.Pp
-.D1 Nm Bro Cm view | Cm v Brc Ar range Op Ar filter
-.D1 Nm Ar range Op Ar filter
-.Pp
-.Ar range
-is one of:
-.Bl -tag -width indent -compact
-.It Bro Cm all | Cm today | Cm yesterday Brc
-.It Bro Fl Ar n | Cm this | Cm last Brc Ar unit Op Cm through No ...
-.It Cm past Op Ar n Ar unit Op Cm before Ar when
-.It Cm from Ar when Cm to Ar when
-.El
-.Pp
-.Ar filter
-is:
-.Bl -tag -width indent -compact
-.It Oo Cm for Ar tag Ns , Ns Ar tag Ns , Ns ... Oc Oo Cm by Bro Cm day | Cm week | Cm month | Cm quarter | Cm session Brc | Cm rollup | Cm cumulative Oc
-.El
-.Pp
-.Ar unit
-is one of
-.Bro Cm hour(s) | Cm day(s) | Cm week(s) | Cm month(s) | Cm quarter(s) | Cm year(s) Brc .
-.Ss Range details
-.Bl -tag -width indent
-.It Cm all
-Summarize all sessions in the log.
-.It Cm today
-Summarize sessions from midnight today until now.
-.It Cm yesterday
-Summarize sessions from midnight yesterday until midnight today.
-.It Bro Fl Ar n | Cm this | Cm last Brc Ar unit Op Cm through No ...
-View sessions for a calendar period relative to the current one.
-.Cm this
-is an alias for
-.Fl 0 ;
-.Cm last
-is an alias for
-.Fl 1 .
-.Cm today
-is equivalent to
-.Fl 0 Cm day ;
-.Cm yesterday
-is equivalent to
-.Fl 1 Cm day .
-When
-.Cm today
-or
-.Cm yesterday
-is used, the unit is implied and may be omitted.
-Weeks start on Monday.
-.Fl 0 Cm week
-covers Monday of the current week until now;
-.Fl 1 Cm week
-covers last Monday through Sunday.
-.Fl 0 Cm month
-covers the 1st of the current month until now;
-.Fl 1 Cm month
-covers the entire previous calendar month.
-Quarters are calendar quarters
-.Pq Q1 is January through March ;
-.Fl 0 Cm quarter
-covers the first day of the current quarter until now.
-.Pp
-The optional
-.Cm through
-modifier extends the range to include all of the specified end period.
-For example,
-.Ql view -2 weeks through -1 week
-spans from two Mondays ago through the end of last Sunday.
-The
-.Cm through
-period must be more recent than the starting period.
-The same aliases
-.Pq Cm this , Cm today , Cm yesterday
-are accepted after
-.Cm through .
-Start and end units may differ
-.Pq e.g., Ql -2 months through -1 week .
-.It Cm past Op Ar n Ar unit Op Cm before No ...
-Summarize sessions over the past
-.Ar n
-hours, days, weeks, months, quarters, or years
-.Pq default 1 .
-Both singular and plural unit forms are accepted
-.Pq e.g., Cm day No or Cm days .
-One month equals 30 days, one quarter 90 days, and one year 365 days.
-.Pp
-The
-.Cm before
-modifier anchors the lookback window to a point other than now:
-.Cm before Ar when
-anchors to the given
-.Ar when ,
-e.g.\&
-.Ql before 2026-03-19
-or
-.Ql before -2h .
-.It Cm from Ar when Cm to Ar when
-Summarize sessions in an explicit time range.
-.El
-.Ss Filter details
-All
-.Cm view
-ranges accept optional filter suffixes:
-.Bl -tag -width indent
-.It Cm for Ar tag Ns , Ns Ar tag Ns , Ns ...
-Filter results to only sessions matching the given tag(s).
-Multiple tags can be specified separated by commas
-.Pq e.g., Ql dev,pm,admin .
-A tag ending with a dot matches the tag itself and all its children
-.Pq e.g., Ql dev. No matches dev , dev.frontend , dev.backend.api .
-When multiple tags are given, their times are combined.
-.It Cm by Bro Cm day | Cm week | Cm month | Cm quarter | Cm session Brc
-Group results into a horizontal bar chart by day, week, month, calendar quarter, or session
-.Pq one bar per clk record .
-When used without
-.Cm for ,
-aggregates all tags into each bucket.
-Displays summary statistics (mean, median, stddev, skewness) and total time below the chart.
-The total is shown in minutes and, when 60 or more, also as hours and minutes.
-.It Cm rollup
-Roll each tag up to its top-level segment, the part before the first dot,
-so the tag table counts
-.Ql dev.frontend ,
-.Ql dev.backend
-and
-.Ql dev.backend.api
-as
-.Ql dev .
-With
-.Cm for ,
-sessions are filtered first, then rolled up
-.Pq e.g., Ql clk past 30 days for dev.,pm rollup .
-Cannot be combined with
-.Cm by .
-.It Cm cumulative
-Chart cumulative clocked time across the range: a filled area, the width
-of the terminal and ten rows tall, rising from 0% at the start of the range
-to 100% of the range's total, which the header states
-.Pq e.g., Ql 100% = 11h 0m .
-Steep stretches are where time accrued; flat ones are where none did.
-The x-axis is marked in hours, days, or months, depending on the span.
-With
-.Cm all ,
-the chart starts at the first session.
-Combines with
-.Cm for ;
-cannot be combined with
-.Cm by
-or
-.Cm rollup .
-.El
-.Pp
-Without
-.Cm by
-or
-.Cm cumulative ,
-.Cm view
-displays a table of tags with total minutes, hours, and percentages.
-A session that crosses a range or bucket boundary (for example, past
-midnight) is split by overlap: its worked time is spread evenly over its
-span from start to end, and each range, day, week, month, or quarter counts the
-share that falls inside it.
-Running sessions count too, spanning from their start to now; an ongoing
-pause counts as idle time at the end of that span.
-The output notes how many running sessions were included.
-In the
-.Cm by session
-table, a session cut by the range shows only its in-range time, with
-.Ql ~
-after the clipped start or end, and a running session's end shows as
-.Dq now .
-.Ss Utilities
-.Bl -tag -width indent
-.It Cm undo
-Undo the last mutating operation.
-Displays a human-readable diff of the change.
-Only one level of undo is supported; each new mutation overwrites the
-undo snapshot.
-.It Cm redo
-Redo the last undone operation.
-Displays a human-readable diff of the change.
-.It Cm help
-Show this man page.
-Falls back to a synopsis if the man page is not installed.
-.It Cm alias
-Inject an alias
-.Sq c
-for
-.Nm
-into the current shell's rc file.
-Detects the default shell and appends
-.Ql alias c='clk'
-to
-.Pa ~/.bashrc
-(bash) or
-.Pa ~/.zshrc
-(zsh).
-If
-.Sq c
-is already defined as a command, function, or alias,
-.Nm
-reports the conflict and exits.
-.El
-.Sh EXAMPLES
-.Ss Basic workflow
-Clock in to a task, check on it, and clock out:
+tracks the time you spend on tasks.
+Clock in, check on the session, and clock out:
 .Bd -literal -offset indent
 $ clk in dev
 $ clk status
 $ clk out
 .Ed
 .Pp
-When only one session is active, the tag can be omitted from
-.Cm out ,
-.Cm pause ,
-.Cm resume ,
-and other commands that operate on an active session.
-.Ss Timestamps and descriptions
-Start a session that began 15 minutes ago, with a note:
-.Dl $ clk in dev -15 on fixing auth bug
+Several sessions may run at once, each under its own tag.
 .Pp
-Clock out at a specific time:
-.Dl $ clk out at 17:30
+Times are shown, and days and ranges computed, in the current local time zone.
+Each is recorded to the second with its UTC offset, so travel or daylight
+saving time never alters recorded time, even for a running session.
+Displayed times omit seconds, today's date, and an end date equal to the start
+date
+.Pq Ql 2026-03-19 09:00 -> 10:00 .
+.Ss Placeholders
+.Bl -tag -width timestamp
+.It Ar range
+.Cm all | today | yesterday
+.br
+.Bro Fl Ar n | Cm this | Cm last Brc Ar unit Op Cm through No ...
+.br
+.Cm past Op Ar n
+.Ar unit Op Cm before Ar when
+.br
+.Cm from Ar when Cm to Ar when
 .Pp
-Timestamps accept several shorthand forms:
-.Ql HH:MM ,
-.Ql mm-dd ,
-.Ql mm-dd HH:MM ,
-.Ql yyyy-mm-dd ,
+.Fl Ar n Ar unit
+is the calendar period
+.Ar n
+before the current one:
+.Cm this
+is
+.Fl 0 ,
+.Cm last
+is
+.Fl 1 ,
+.Cm today
+is
+.Fl 0 Cm day
 and
-.Ql yyyy-mm-ddTHH:MM
-all work wherever a timestamp is expected, with
+.Cm yesterday
+is
+.Fl 1 Cm day .
+The current period runs until now.
+Weeks start on Monday; quarters are calendar quarters
+.Pq Q1 is January through March .
+.Pp
+.Cm through
+extends the range to the end of a later period:
+.Fl Ar n Ar unit ,
+.Cm this Ar unit ,
 .Cm today
 or
-.Cm yesterday
-in place of the date:
-.Dl $ clk add dev from yesterday 09:00 to yesterday 11:30
-.Ss Pausing and resuming
-Take a break during a session:
-.Bd -literal -offset indent
-$ clk pause
-$ clk resume
-.Ed
+.Cm yesterday .
+The units may differ
+.Pq Ql -2 months through -1 week .
 .Pp
-If you paused by mistake, cancel it without recording break time:
-.Dl $ clk unpause
-.Ss Switching tasks
-End one session and start another atomically:
-.Dl $ clk switch pm
+.Cm past
+looks back
+.Ar n
+units
+.Pq default 1
+from now, or from
+.Cm before Ar when .
+Here a month is 30 days, a quarter 90 and a year 365.
+.It Ar filter
+.Oo Cm for Ar tag Ns , Ns Ar tag Ns .,... Oc
+.Oo Cm by Bro Cm day | week | month | quarter | session Brc | Cm rollup | Cm cumulative Oc
 .Pp
-If multiple sessions are active, specify which one to close:
-.Dl $ clk switch pm from dev
-.Ss Multiple concurrent sessions
-You can clock in to several tags at once:
-.Bd -literal -offset indent
-$ clk in dev
-$ clk in pm
-$ clk status
-$ clk out pm
-$ clk out dev
-.Ed
-.Pp
-When more than one session is active, the tag is required for
-.Cm out ,
-.Cm pause ,
+.Cm for
+counts only the given tags, combined.
+A trailing dot includes a tag's children:
+.Ql dev.\&
+matches
+.Ql dev ,
+.Ql dev.frontend
 and
-.Cm resume .
+.Ql dev.backend.api .
+The rest choose the output; see
+.Sx Viewing records .
+.It Ar sel
+.Ar tag | Cm + Ns Ar n | Fl Ar n
 .Pp
-Start a new focused session, pausing all others at the same time:
+One session.
+.Cm + Ns Ar n
+is the nth running session, oldest first, as
+.Cm status
+numbers them;
+.Fl Ar n
+is the nth most recent completed one.
+A bare
+.Ar n
+is not a selector.
+.Pp
+.Cm edit , break , rm
+and
+.Cm show
+take any
+.Ar sel ;
+a
+.Ar tag
+means its running session, else its latest completed one.
+.Cm reopen
+takes
+.Fl Ar n
+or a
+.Ar tag ,
+meaning its latest completed session.
+All other commands act on a running session, so they take a
+.Ar tag
+or
+.Cm + Ns Ar n ,
+and a leading
+.Fl Ar n
+is a time.
+.Pp
+If omitted, the only running session is used;
+.Cm rm
+and
+.Cm reopen
+always need one.
+.It Ar when
+.Cm now | Ar timestamp | Fl Ar duration
+.Pp
+.Fl Ar duration
+is that long before now
+.Po
+.Ql -5 ,
+.Ql -1h30m
+.Pc .
+.It Ar at
+.Cm at Ar when | Fl Ar duration
+.Pp
+When the command takes effect; now if omitted.
+.Ql clk in dev -15
+is short for
+.Ql clk in dev at -15 .
+.It Ar what
+.Cm start | end | length | active | break
+.Pp
+What an edit leaves unchanged;
+.Cm length
+is the time from start to end.
+See
+.Sx Editing records .
+.It Ar unit
+.Cm hour(s) | day(s) | week(s) | month(s) | quarter(s) | year(s)
+.It Ar timestamp
+.Li HH:MM | HH:MM:SS | mm-dd | mm-ddTHH:MM[:SS] | yyyy-mm-dd | yyyy-mm-ddTHH:MM | yyyy-mm-ddTHH:MM:SS | yyyy-mm-ddTHH:MM:SS±hhmm |
+.Cm today | yesterday
+.Pp
+A missing date is today, a missing year this year, a missing time midnight,
+and missing seconds
+.Ql :00 .
+A space may replace the
+.Ql T .
+.Cm today
+and
+.Cm yesterday
+stand in for
+.Ql yyyy-mm-dd ,
+alone or with a time
+.Pq Ql yesterday 17:00 .
+Without a
+.Ql ±hhmm
+UTC offset, the time is in the current local time zone.
+Future times are rejected.
+.It Ar duration
+.Ar minutes | Oo Ar N Ns Cm d Oc Ns Oo Ar N Ns Cm h Oc Ns Oo Ar N Ns Cm m Oc Ns Oo Ar N Ns Cm s Oc
+.Pp
+A plain integer is minutes
+.Pq Ql 90 .
+Units go in the order shown, each at most once, in either case, with optional
+spaces between them
+.Po
+.Ql 2h ,
+.Ql 1h30m ,
+.Ql 1h 30m ,
+.Ql 90s
+.Pc .
+.Ql 1d
+is exactly 24 hours.
+.El
+.Ss Core workflow
+.Bl -tag -width indent
+.It Cm in Ar tag Oo Ar at Oc Op Cm on Ar description
+Start a session.
+Fails if
+.Ar tag
+is already running.
+.Pp
+A tag has no spaces or tabs, is not purely numeric, and does not start with
+.Ql -
+or consist of
+.Ql +
+followed by digits.
+Dots make a hierarchy
+.Pq Ql pm.bills .
+.Pp
+In every command,
+.Cm on
+and
+.Cm +on
+take the rest of the line.
+.It Cm out Oo Ar sel Oc Oo Ar at Oc Op Cm on Ar description | Cm +on Ar text
+End a running session.
+.Cm on
+replaces its description;
+.Cm +on
+appends to it, after
+.Ql ;\& .
+If the session is paused, the pause counts as break time.
+.It Cm switch Ar new-tag Oo Cm from Ar sel Oc Oo Ar at Oc Op Cm on Ar description
+End one session and start another at the same instant.
+.Cm on
+.Pq or Cm +on
+describes the new session; to describe the old one, follow with
+.Ql clk edit -1 on Ar description .
+Fails, changing nothing, if
+.Ar new-tag
+is already running; use
+.Cm out
+instead.
+.It Cm pause Oo Ar sel Oc Op Ar at
+Pause a running session.
+Fails if it is already paused.
+.It Cm resume Oo Ar sel Oc Op Ar at
+Resume a paused session, adding the pause to its break time.
+.It Cm unpause Op Ar sel
+Cancel a pause made by mistake, adding no break time.
+.It Cm focus Bro Ar tag | Cm + Ns Ar n Brc Oo Ar at Oc Op Cm on Ar description
+Make one session the only one not paused.
+It is started, or resumed if paused, and all others are paused at the same
+instant.
+.Cm on
+is refused unless a new session starts.
+One
+.Cm undo
+reverts it all.
+.El
+.Ss Record management
+.Bl -tag -width indent
+.It Cm add Ar tag Ar duration Oo Cm until Ar when Oc Op Cm on Ar description
+Add a completed session of that length, ending now or at
+.Cm until .
+.It Cm add Ar tag Cm from Ar when Cm to Ar when Op Cm on Ar description
+Add a completed session with those times.
+The start must be before the end.
+.It Cm break Oo Ar sel Oc Ar duration
+Turn active time into break time, as
+.Ql clk edit Ar sel Cm break + Ns Ar duration
+does.
+On a paused session it cannot exceed the time worked before the pause.
+.It Cm rm Ar sel
+Delete a session and show the deleted record.
+.It Cm reopen Ar sel
+Turn a completed session back into a running one, keeping its start, tag,
+break time and description.
+The time since it ended is added to its break time, so its worked time is
+unchanged;
+a hint shows the
+.Cm edit
+command that counts it as worked instead.
+Fails if the tag is already running.
+.It Cm retag Ar old new
+Move every session tagged
+.Ar old
+to
+.Ar new .
+With a trailing dot on both
+.Pq Ql clk retag old. new. ,
+child tags move too:
+.Ql old.x
+becomes
+.Ql new.x .
+If
+.Ar new
+already has sessions (with a trailing dot, any tag in its family), the two sets
+merge, with a warning: only
+.Cm undo
+can separate them again.
+Fails, changing nothing, if two running sessions would share a tag.
+.El
+.Ss Editing records
+Each edit shows the record before and after.
+.Bl -tag -width indent
+.It Cm edit
+Browse and edit records interactively: all running sessions, then the latest
+completed ones, up to 10 rows.
+Arrow keys move, Enter selects,
+.Sy q
+quits.
+Time edits ask which field absorbs the change.
+Requires a terminal.
+.It Cm edit Ar sel Cm tag Ar new-tag
+Change the tag.
+Fails if both this session and another tagged
+.Ar new-tag
+are running.
+.It Cm edit Ar sel Bro Cm on Ar description | Cm +on Ar text Brc
+Replace the description, or append to it after
+.Ql ;\& .
+.It Cm edit Ar sel Cm pause Bro Ar when | Cm clear Brc
+Set or clear the time at which a running session was paused.
+.It Cm edit Ar sel Bro Cm start | end Brc Bro Ar when | Ar duration Bro Cm earlier | later Brc Brc Op Cm keep Ar what
+Change the start or end, to a time or by a duration.
+A running session has no end to edit; use
+.Cm out .
+.It Cm edit Ar sel Bro Cm active | break Brc Bro Ar duration | Cm + Ns Ar duration | Fl Ar duration Brc Op Cm keep Ar what
+Set active or break time, or add to or subtract from it.
+.El
+.Pp
+Each time edit changes exactly one other value, chosen by
+.Cm keep :
+.Bl -column "start or end" "break (default)" "the other end, equally" -offset indent
+.It Sy Edited Ta Sy keep Ta Sy Also changes
+.It Cm start No or Cm end Ta Cm break No (default) Ta active time
+.It Ta Cm active Ta break time
+.It Ta Cm length Ta the other end, equally
+.It Cm active Ta Cm start No (default) Ta end
+.It Ta Cm end Ta start
+.It Ta Cm length Ta break time
+.It Cm break Ta Cm length No (default) Ta active time
+.It Ta Cm start Ta end
+.It Ta Cm end Ta start
+.El
+.Pp
+A running session's end is now, so where the table says end, the other of
+active and break time changes instead, and
+.Cm start
+cannot
+.Cm keep length .
+Edits that would make active or break time negative, or put the session in the
+future, are refused.
+.Ss Viewing records
+.Bl -tag -width indent
+.It Cm status
+Show running sessions, numbered
+.Cm +1 , +2 , No ... ,
+with tag, start, active and break time, pause state and description, or
+.Dq \&No active sessions .
+.It Cm history Op Ar n
+Show the last
+.Ar n
+completed sessions
+.Pq default 1 ,
+or all if there are fewer, numbered
+.Fl 1 , Fl 2 , No ... .
+.It Cm show Op Ar sel
+Show one session.
+.It Bro Fl Ar n | Cm + Ns Ar n Brc
+Short for
+.Cm show .
+Followed by a unit,
+.Fl Ar n
+is a range instead
+.Pq Ql clk -1 month .
+.It Cm log
+Open the log file in your editor; see
+.Sx ENVIRONMENT .
+.It Oo Cm view Oc Ar range Op Ar filter
+Summarize the time in a range.
+By default, a table gives each tag's minutes, hours and percentage.
+.Bl -tag -width cumulative
+.It Cm by
+Draw a bar for each day, week, month, quarter or session, all tags
+together, then the mean, median, standard deviation, skewness and total
+.Pq in minutes, and from 60 also in hours and minutes .
+.It Cm rollup
+Count each tag under its first segment:
+.Ql dev.backend.api
+as
+.Ql dev .
+.Cm for
+applies first.
+Not valid with
+.Cm by .
+.It Cm cumulative
+Chart how the total built up, from 0% at the start of the range
+.Po with
+.Cm all ,
+the first session
+.Pc
+to 100% at its end.
+Steep stretches are where time accrued, flat ones where none did.
+The chart is ten rows tall and as wide as the terminal; its header gives the
+total, and its x-axis is in hours, days or months, depending on the span.
+Not valid with
+.Cm by
+or
+.Cm rollup .
+.El
+.Pp
+A session that crosses a boundary, such as midnight, is split: its worked time
+is spread evenly from start to end, and each period counts its share.
+Running sessions count up to now, with an ongoing pause as idle time at the
+end; the output says how many were included.
+.Cm by session
+shows only in-range time, marking a cut start or end with
+.Ql ~
+and a running session's end as
+.Dq now .
+.El
+.Ss Utilities
+.Bl -tag -width indent
+.It Cm undo
+Revert the last change and show what changed.
+Only one level is kept.
+.It Cm redo
+Reapply the change last undone.
+.It Cm alias
+Add
+.Ql alias c='clk'
+to your shell's startup file:
+.Pa ~/.zshrc , ~/.bashrc
+or, for other shells,
+.Pa ~/.profile .
+First starts your shell as a new terminal would, to see what
+.Ql c
+is there.
+If it is already another alias, function or command, fails, changing nothing,
+and shows what it is and the line to add by hand.
+If it already runs
+.Nm ,
+there is nothing to add.
+If your shell exits or fails while starting, so
+.Ql c
+cannot be checked, fails the same way.
+.It Cm help
+Show this page, or a short version if it is not installed.
+.Nm
+alone prints only the syntax.
+.El
+.Sh EXAMPLES
+Clock in as of 15 minutes ago, with a note:
+.Dl $ clk in dev -15 on fixing auth bug
+.Pp
+Clock out at a set time:
+.Dl $ clk out at 17:30
+.Pp
+Take a break, then carry on:
+.Dl $ clk pause
+.Dl $ clk resume
+.Pp
+Move from one of several running sessions to a new one:
+.Dl $ clk switch pm from dev
+.Pp
+Work on one session and pause the rest:
 .Dl $ clk focus dev
 .Pp
-Later, switch focus back to a previously-paused session:
-.Dl $ clk focus pm
-.Pp
-The
-.Cm status
-command displays each active session with its positive index
-.Pq Ql +1 , Ql +2 , No ... ;
-target one by index, as in
-.Ql clk out +2 ,
-or drop it with
-.Ql clk rm +2 .
-.Ss Adding past sessions
-Log a 45-minute meeting that just ended:
-.Dl $ clk add pm 45
-.Pp
-Log a session that ended at a specific time:
+Log a past session, by length or by times:
 .Dl $ clk add pm 30 until 14:00 on standup
+.Dl $ clk add dev from yesterday 09:00 to yesterday 11:30
 .Pp
-Log a session by its start and end:
-.Dl $ clk add pm from 13:00 to 13:45
-.Pp
-Add 10 minutes to the current session (moves start time back):
-.Dl $ clk edit +1 start 10 earlier
-.Ss Viewing time
-See what you did today, this week, or over any range
-.Pq the Cm view No keyword is optional :
-.Bd -literal -offset indent
-$ clk today
-$ clk this week
-$ clk past 3 days
-$ clk from 2026-03-01 to 2026-03-15
-.Ed
-.Pp
-Filter by tag and see a bar chart grouped by day:
-.Dl $ clk this month for dev by day
-.Pp
-See when this week's time accrued:
-.Dl $ clk this week cumulative
-.Pp
-Combine multiple tags:
-.Dl $ clk past 2 weeks for dev,pm by week
-.Pp
-Match a tag and all its children with a trailing dot:
-.Dl $ clk this month for dev. by session
-.Pp
-This matches
-.Ql dev ,
-.Ql dev.frontend ,
-.Ql dev.backend.api ,
-and so on.
-.Ss Inspecting and editing records
-Show the last 5 completed records (indices
-.Fl 5
-through
-.Fl 1 ) :
-.Dl $ clk history 5
-.Pp
-Show just the second-to-last completed record:
-.Dl $ clk -2
-.Pp
-Show just the oldest active session:
-.Dl $ clk +1
-.Pp
-Browse and edit records interactively:
-.Dl $ clk edit
-.Pp
-Change the tag on the most recent record:
-.Dl $ clk edit -1 tag admin
-.Pp
-Fix the start time of the second-to-last record:
-.Dl $ clk edit -2 start 09:15
-.Pp
-Change end time, adjusting break time instead of active time:
-.Dl $ clk edit -1 end 17:30 keep active
-.Pp
-Set active time directly, pushing start back to match:
-.Dl $ clk edit -1 active 2h30m keep end
-.Pp
-You started the running session 15 minutes before clocking in:
+You started 15 minutes before clocking in:
 .Dl $ clk edit dev start 15 earlier
 .Pp
-You stayed 20 minutes past the last clock-out:
-.Dl $ clk edit -1 end 20 later
+Correct the active time, moving the start to match:
+.Dl $ clk edit -1 active 2h30m keep end
 .Pp
-Log a 10-minute break on the running session:
+Record a 10-minute break you forgot to clock:
 .Dl $ clk break 10
 .Pp
-Set break time using a duration string:
-.Dl $ clk edit -1 break 1h15m
-.Pp
-Delete a record:
-.Dl $ clk rm -3
-.Pp
-Pick a session you clocked out of back up:
+Pick up the session you last clocked out of:
 .Dl $ clk reopen -1
 .Pp
-Rename a tag across the whole log, and a tag family with its children:
-.Dl $ clk retag mtg meetings
+Rename a tag and its children everywhere:
 .Dl $ clk retag pm. admin.
-.Ss Undo mistakes
-Every mutation can be undone (and re-done):
-.Bd -literal -offset indent
-$ clk undo
-$ clk redo
-.Ed
-.Ss Shell alias
-For faster invocation, install a one-letter alias:
-.Bd -literal -offset indent
-$ clk alias
-$ c in dev
-.Ed
+.Pp
+See where the time went:
+.Dl $ clk today
+.Dl $ clk past 2 weeks for dev,pm by week
+.Dl $ clk this month for dev. by session
+.Dl $ clk from 2026-03-01 to 2026-03-15 rollup
 .Sh ENVIRONMENT
 .Bl -tag -width indent
 .It Ev XDG_DATA_HOME
@@ -1046,6 +575,8 @@ The time-tracking log.
 Tab-separated, eight fields per record, after a
 .Ql #clk-v4
 header line.
+Times are ISO 8601 with a UTC offset
+.Pq Ql 2026-10-27T00:06:23-0400 .
 Records without a UTC offset, as in
 .Ql #clk-v3
 logs, are read in the current local time zone.

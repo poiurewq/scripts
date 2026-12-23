@@ -10,7 +10,7 @@ CLK_FMT_RAW=0
 CLK_FMT_DONE_TAG_WIDTH=0
 CLK_TAB='	'
 CLK_LOG_VERSION_MARKER='#clk-v4'
-CLK_VERSION="2.1.1"
+CLK_VERSION="2.3.0"
 
 CLK_OS="$(uname)"
 case "$CLK_OS" in
@@ -41,13 +41,13 @@ Core workflow:
 Record management:
     add | a <tag> <duration> [until <when>] [on <description>]
     add | a <tag> from <when> to <when> [on <description>]
-    break | b [<sel>] <duration>                          (= edit <sel> break +<duration>)
+    break | b [<sel>] <duration>
     rm <sel>
     reopen <sel>
     retag <old> <new> | retag <old>. <new>.
 
 Editing:
-    edit | e                                              (interactive)
+    edit | e
     edit | e <sel> {tag|on|+on} <value>
     edit | e <sel> pause {<when>|clear}
     edit | e <sel> {start|end} {<when> | <duration> earlier | <duration> later} [keep <what>]
@@ -75,26 +75,35 @@ Utilities:
     [for <tag,tag.,...>] [by {day|week|month|quarter|session} | rollup | cumulative]
 
 <sel>        = <tag> | +<n> | -<n>
-               +<n> is a running session as 'clk status' numbers it, -<n> the nth most
-               recent finished one (edit, break, rm, reopen, show, clk -<n>; elsewhere a leading -<n> is a time).
-               A tag names its running session (edit, break, rm, show: else its latest finished
-               one; reopen: its latest finished one). Omitted, the only running session is used;
-               rm and reopen always need one.
-<when>       = now | <timestamp> | -<duration>    (-<duration> = that long before now)
+<when>       = now | <timestamp> | -<duration>
 <at>         = at <when> | -<duration>
-<what>       = start | end | length | active | break    (what stays fixed; length = end - start)
-               Defaults: start/end edits keep break (active changes); active edits keep start
-               (end moves); break edits keep length (active changes). A running session's end
-               is now: where it would move, the other of active/break changes instead.
+<what>       = start | end | length | active | break
 <unit>       = hour(s) | day(s) | week(s) | month(s) | quarter(s) | year(s)
 <timestamp>  = HH:MM | HH:MM:SS | mm-dd | mm-ddTHH:MM[:SS] | yyyy-mm-dd | yyyy-mm-ddTHH:MM | yyyy-mm-ddTHH:MM:SS
-               | yyyy-mm-ddTHH:MM:SS±hhmm
-               A space may replace the T (e.g. 2026-01-01 10:00:30).
-               today and yesterday stand in for yyyy-mm-dd (alone: midnight; e.g. yesterday 17:00).
-               mm-dd forms are interpreted as this year. Without a ±hhmm UTC offset,
-               a timestamp is in the current local timezone. Timestamps in the future are rejected.
-<duration>   = <minutes> | [Nd][Nh][Nm][Ns]    (units in that order, spaces allowed; 1d = 24h)
-               (e.g., 90, 2h, 45m, 1h30m, 1h 30m, 1d2h, 90s, 1h30m45s)
+               | yyyy-mm-ddTHH:MM:SS±hhmm | today | yesterday
+<duration>   = <minutes> | [Nd][Nh][Nm][Ns]
+EOF
+
+read -r -d '' CLK_SYNOPSIS_NOTES << 'EOF' || true
+Notes:
+    edit         With no arguments, opens an interactive editor.
+    break        Same as edit <sel> break +<duration>.
+    <sel>        +<n> is a running session as 'clk status' numbers it, -<n> the nth most
+                 recent finished one (edit, break, rm, reopen, show, clk -<n>; elsewhere a leading -<n> is a time).
+                 A tag names its running session (edit, break, rm, show: else its latest finished
+                 one; reopen: its latest finished one). Omitted, the only running session is used;
+                 rm and reopen always need one.
+    <when>       -<duration> is that long before now.
+    <what>       What stays fixed; length = end - start.
+                 Defaults: start/end edits keep break (active changes); active edits keep start
+                 (end moves); break edits keep length (active changes). A running session's end
+                 is now: where it would move, the other of active/break changes instead.
+    <timestamp>  A space may replace the T (e.g. 2026-01-01 10:00:30).
+                 today and yesterday stand in for yyyy-mm-dd (alone: midnight; e.g. yesterday 17:00).
+                 mm-dd forms are interpreted as this year. Without a ±hhmm UTC offset,
+                 a timestamp is in the current local timezone. Timestamps in the future are rejected.
+    <duration>   Units in that order, spaces allowed; 1d = 24h
+                 (e.g., 90, 2h, 45m, 1h30m, 1h 30m, 1d2h, 90s, 1h30m45s).
 EOF
 
 
@@ -2399,15 +2408,74 @@ clk_do_log() {
     "${VISUAL:-${EDITOR:-vi}}" "$CLK_LOG"
 }
 
+clk__probe_c() {
+    local out out_file nl=$'\n' found body
+    out_file="$(mktemp)" || clk__die 1 "Could not create a temporary file."
+    (unset TERM_SESSION_ID; "$1" "$2" '
+        "printf" "\n@clk-1@\n"; "command" -v c
+        "printf" "\n@clk-2@\n"; "type" c
+        "printf" "\n@clk-3@\n"; "typeset" -f c
+        "printf" "\n@clk-4@\n"' </dev/null >|"$out_file" 2>/dev/null)
+    out="$(cat "$out_file")"
+    rm -f "$out_file"
+    case "$out" in
+        *@clk-1@*@clk-2@*@clk-3@*@clk-4@*) ;;
+        *) return 1 ;;
+    esac
+
+    found="${out#*@clk-1@$nl}"
+    found="${found%%$nl@clk-2@*}"
+    found="${found%$nl}"
+    CLK_C_DESC="${out#*@clk-2@$nl}"
+    CLK_C_DESC="${CLK_C_DESC%%$nl*}"
+    body="${out#*@clk-3@$nl}"
+    body="${body%%@clk-4@*}"
+
+    CLK_C_KIND="taken"
+    case "$found" in
+        "") CLK_C_KIND="free" ;;
+        alias\ *)
+            case "$(printf '%s' "${found#alias c=}" | tr -d "'\"")" in
+                *[[:space:]]*) ;;
+                clk|*/clk) CLK_C_KIND="clk" ;;
+            esac
+            ;;
+        /*)
+            [ "$found" -ef "$(type -P clk)" ] && CLK_C_KIND="clk"
+            ;;
+        *)
+            [ "$(printf '%s' "$body" | tr -d '[:space:];')" = 'c(){clk"$@"}' ] && CLK_C_KIND="clk"
+            ;;
+    esac
+    return 0
+}
+
 clk_do_alias() {
-    local rc_file
-    case "${SHELL:-/bin/bash}" in
+    local shell="${SHELL:-/bin/bash}" rc_file modes="-lic"
+    case "$shell" in
         */zsh)  rc_file="$HOME/.zshrc" ;;
-        */bash) rc_file="$HOME/.bashrc" ;;
+        */bash) rc_file="$HOME/.bashrc"; modes="-lic -ic" ;;
         *)      rc_file="$HOME/.profile" ;;
     esac
 
     local alias_line="alias c='clk'"
+    local by_hand="To use clk as c anyway, add to $rc_file: $alias_line
+  Or pick another name, e.g.: alias ck='clk'"
+
+    local mode existing=""
+    for mode in $modes; do
+        clk__probe_c "$shell" "$mode" \
+            || clk__die 1 "Could not check whether 'c' is already taken: $shell did not start cleanly. Nothing was changed." "$by_hand"
+        case "$CLK_C_KIND" in
+            taken) clk__die 1 "'c' is already taken: $CLK_C_DESC. Nothing was changed." "$by_hand" ;;
+            clk)   existing="$CLK_C_DESC" ;;
+        esac
+    done
+
+    if [ -n "$existing" ]; then
+        printf 'Alias already exists: %s\n' "$existing"
+        return 0
+    fi
     if grep -qF "$alias_line" "$rc_file" 2>/dev/null; then
         printf 'Alias already exists in %s\n' "$rc_file"
         return 0
@@ -3721,7 +3789,7 @@ if [ "${CLK_SOURCED:-0}" = "1" ]; then
 fi
 
 if [ "$#" -eq 0 ]; then
-    printf '\n%s\n\nRun "clk help" and see the EXAMPLES section to get started.\n\n' "$CLK_SYNOPSIS"
+    printf '\n%s\n\nRun "clk help" for explanations.\n\n' "$CLK_SYNOPSIS"
     exit 0
 fi
 
@@ -3737,7 +3805,7 @@ if [ "$1" = 'help' ]; then
             man "$clk_self_dir/clk.1"
         else
             printf "Man page not found. Install via 'brew install poiurewq/tap/clk' for full documentation.\n" >&2
-            printf '\n%s\n\n' "$CLK_SYNOPSIS"
+            printf '\n%s\n\n%s\n\n' "$CLK_SYNOPSIS" "$CLK_SYNOPSIS_NOTES"
         fi
     }
     exit 0
