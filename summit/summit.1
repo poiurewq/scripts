@@ -1,14 +1,15 @@
-.Dd December 23, 2026
+.Dd December 26, 2026
 .Dt SUMMIT 1
-.Os "summit 0.1.0"
+.Os "summit 0.2.0"
 .Sh NAME
 .Nm summit
 .Nd show your top commit days on GitHub, broken down by repo
 .Sh SYNOPSIS
 .Nm
 .Op Fl n Ar N
-.Op Fl f Ar DATE
+.Oo Fl p Ar A Ns Oo .. Ns Ar B Oc | Op Fl f Ar DATE
 .Op Fl t Ar DATE
+.Oc
 .Op Fl r Ar REPO ...
 .Op Fl \-no-page
 .Nm
@@ -24,10 +25,20 @@ The options are as follows:
 .Bl -tag -width "-r, --repo REPO"
 .It Fl n , Fl \-top Ar N
 How many top days to show (default 5).
+.It Fl p , Fl \-period Ar A Ns Oo .. Ns Ar B Oc
+The whole range in one flag, the same as
+.Fl f Ar A Fl t Ar B ;
+without
+.Ar B
+it ends today.
+Not allowed together with
+.Fl f
+or
+.Fl t .
 .It Fl f , Fl \-from Ar DATE
-First day to count, YYYY-MM-DD (default: a year ago).
+First day to count (default: a year ago).
 .It Fl t , Fl \-to Ar DATE
-Last day to count, YYYY-MM-DD (default: today).
+Last day to count (default: today).
 .It Fl r , Fl \-repo Ar REPO
 Count only this repo, by name or owner/name; repeatable.
 .It Fl \-no-page
@@ -37,6 +48,41 @@ Print the version.
 .It Fl h , Fl \-help
 Show the help.
 .El
+.Pp
+A
+.Ar DATE ,
+and each side of a period, is one of the following, in any mix:
+.Bl -tag -width "@Nw, @Nm, @Nq"
+.It YYYY-MM-DD
+That day.
+.It "N, Nd, Nw, Nm, Nq, Ny"
+N days, weeks, months, quarters or years before today.
+Months keep the day of the month,
+or take the month's last day if it has no such day.
+.Ql 12m ,
+.Ql 4q
+and
+.Ql 1y
+start at the earliest day allowed.
+.It @w , @m , @q , @y
+This calendar week (from Monday), month, quarter or year.
+.It @Nw , @Nm , @Nq
+The same, reaching back over N units, this one included:
+.Ql @3m
+is this month and the two before.
+.El
+.Pp
+In
+.Fl f ,
+an @ form means the first day it covers.
+In
+.Fl t ,
+it means the last day of the earliest unit it reaches,
+or today if that isn't over:
+.Ql @2m
+is the last day of last month,
+.Ql @3m
+of the month before that.
 .Pp
 Dates reach back a year at most (364 days before today):
 .Nm
@@ -62,6 +108,14 @@ Where the visual page is written.
 .Sh EXAMPLES
 Show the top 10 days of the past year:
 .Dl $ summit -n 10
+.Pp
+Count the past 3 months, this quarter so far, and all of last month:
+.Dl $ summit -p 3m
+.Dl $ summit -p @q
+.Dl $ summit -p @2m..@2m
+.Pp
+Count from 100 days ago to 2 days ago:
+.Dl $ summit -p 100..2
 .Pp
 Count one repo since June, table only:
 .Dl $ summit -r scripts -f 2026-06-01 --no-page

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """summit shows your top commit days on GitHub, broken down by repo.
 
-Usage: summit [-n N] [-f DATE] [-t DATE] [-r REPO]... [--no-page]
+Usage: summit [-n N] [-p A[..B] | [-f DATE] [-t DATE]] [-r REPO]... [--no-page]
   -n, --top N       how many top days to show (default 5)
-  -f, --from DATE   first day to count, YYYY-MM-DD (default: a year ago)
-  -t, --to DATE     last day to count, YYYY-MM-DD (default: today)
+  -p, --period A[..B]
+                    the whole range in one flag: -f A -t B
+  -f, --from DATE   first day to count (default: a year ago)
+  -t, --to DATE     last day to count (default: today)
   -r, --repo REPO   count only this repo, by name or owner/name; repeatable
       --no-page     print the table only, without the visual page
       --version     print the version
@@ -13,6 +15,22 @@ Usage: summit [-n N] [-f DATE] [-t DATE] [-r REPO]... [--no-page]
 Prints a table, then writes a visual page to ~/.local/share/summit/
 and opens it when run from a terminal. With no arguments in a terminal,
 it asks before counting the past year.
+
+A DATE, and each side of a period, is one of:
+  2026-06-01        that day
+  7 or 7d, 2w, 3m, 1q, 1y
+                    that many days, weeks, months, quarters or years before
+                    today: 3m is the same day of the month 3 months ago;
+                    12m, 4q and 1y start at the earliest day allowed
+  @w, @m, @q, @y    this calendar week (from Monday), month, quarter or year
+  @2w, @3m, @2q     the same, reaching back over that many units, this one
+                    included: @3m is this month and the two before
+In --from, an @ form means the first day it covers. In --to, it means the last
+day of the earliest unit it reaches, or today if that isn't over: @2m is the
+last day of last month, @3m of the month before that.
+
+So -p 3m is the past 3 months, -p @q this quarter so far, -p 100..2 from 100
+days ago to 2 days ago, and -p @2m..@2m all of last month.
 
 Dates reach back a year at most (364 days before today): summit finds repos
 through GitHub's list of those you committed to recently, which covers about
@@ -25,6 +43,7 @@ total is shown beside each day; it counts differently, so expect it not to
 match exactly.
 """
 import argparse
+import calendar as cal
 import json
 import math
 import random
@@ -39,8 +58,10 @@ from html import escape
 from pathlib import Path
 from string import Template
 
-SUMMIT_VERSION="0.1.0"
+SUMMIT_VERSION="0.2.0"
 TOP = 5
+REACH = timedelta(days=364)  # how far back GitHub's repo list lets summit count
+MONTHS = {"m": 1, "q": 3, "y": 12}
 NAMED = 7  # repos that get their own color; the rest are "Other"
 OUT = Path.home() / ".local/share/summit"
 
@@ -394,11 +415,50 @@ def page_name(start, end, only=()):
     return f"{start}_{end}{repos}.html"
 
 
-def day(text):
+def month_start(d, back):
+    """The first day of the month `back` months before d's."""
+    year, month = divmod(d.year * 12 + d.month - 1 - back, 12)
+    return date(year, month + 1, 1)
+
+
+def day(text, today, end=False):
+    """The day a DATE names; a calendar form names a unit's last day if `end`, else its first."""
+    rolling = re.fullmatch(r"([0-9]+)([dwmqy]?)", text)
+    unit = re.fullmatch(r"@([1-9][0-9]*)?([wmqy])", text)
+    try:
+        if rolling:
+            n, size = int(rolling[1]), MONTHS.get(rolling[2])
+            if not size:
+                return today - timedelta(days=n * (7 if rolling[2] == "w" else 1))
+            if n * size == 12:  # a full year is a day or two more than REACH
+                return today - REACH
+            first = month_start(today, n * size)
+            return first.replace(day=min(today.day, cal.monthrange(first.year, first.month)[1]))
+        if unit:
+            n, size = int(unit[1] or 1), MONTHS.get(unit[2])
+            if size:
+                first = month_start(today, (today.month - 1) % size + (n - 1) * size)
+                after = month_start(first, -size)
+                if n * size == 12:  # can start a day before REACH in a leap year
+                    first = max(first, today - REACH)
+            else:
+                first = today - timedelta(days=today.weekday() + (n - 1) * 7)
+                after = first + timedelta(days=7)
+            return min(after - timedelta(days=1), today) if end else first
+    except (OverflowError, ValueError):
+        return date.min  # before the calendar starts; parse refuses it as too far back
     try:
         return date.fromisoformat(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {text}")
+        raise argparse.ArgumentTypeError(f"not a date: {text} (try 2026-06-01, 7, 2w, 3m, @m; see --help)")
+
+
+def period(text, today):
+    first, dots, last = text.partition("..")
+    if dots and not (first and last):
+        raise argparse.ArgumentTypeError(f"needs a date on each side of the dots: {text} "
+                                         "(to end today, give the first date alone)")
+    return day(first, today), day(last, today, end=True) if dots else today
 
 
 def count(text):
@@ -409,24 +469,33 @@ def count(text):
 
 def parse(argv):
     today = date.today()
-    earliest = today - timedelta(days=364)
+    earliest = today - REACH
     usage = __doc__.split("Usage: ")[1].split("\n")[0]
     ap = argparse.ArgumentParser(prog="summit", usage=usage, add_help=False)
     ap.add_argument("-n", "--top", type=count, default=TOP)
-    ap.add_argument("-f", "--from", dest="start", type=day, default=earliest)
-    ap.add_argument("-t", "--to", dest="end", type=day, default=today)
+    ap.add_argument("-f", "--from", dest="start", type=lambda s: day(s, today))
+    ap.add_argument("-t", "--to", dest="end", type=lambda s: day(s, today, end=True))
+    ap.add_argument("-p", "--period", type=lambda s: period(s, today))
     ap.add_argument("-r", "--repo", action="append", default=[])
     ap.add_argument("--no-page", dest="page", action="store_false")
     ap.add_argument("--version", action="version", version=f"summit {SUMMIT_VERSION}")
     ap.add_argument("-h", "--help", action="store_true")
     args = ap.parse_args(argv)
-    if args.start < earliest:
-        ap.error(f"--from reaches back to {earliest} at most (GitHub lists the repos you committed to "
-                 "in about the past year)")
+    first, last = "--from", "--to"
+    if args.period:
+        if args.start or args.end:
+            ap.error("--period gives the whole range: use it without --from and --to")
+        args.start, args.end = args.period
+        first, last = "the start of --period", "the end of --period"
+    args.start, args.end = args.start or earliest, args.end or today
+    for name, chosen in ((first, args.start), (last, args.end)):
+        if chosen < earliest:
+            ap.error(f"{name} reaches back to {earliest} at most (GitHub lists the repos you committed to "
+                     "in about the past year)")
     if args.end > today:
-        ap.error(f"--to is after today ({today})")
+        ap.error(f"{last} is after today ({today})")
     if args.start > args.end:
-        ap.error("--from is after --to")
+        ap.error(f"{first} is after {last}")
     return args
 
 
